@@ -1,13 +1,23 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { DatasheetDocument } from './types/datasheet';
+import { DatasheetDocument, SavedDatasheetSummary } from './types/datasheet';
 import { templates } from './data/templates';
 import { HeaderBar } from './components/HeaderBar';
 import { DatasheetPreview } from './components/DatasheetPreview';
 import { EditorPanel } from './components/EditorPanel';
 import { AiAssistantModal } from './components/AiAssistantModal';
+import { SavedDatasheetsModal } from './components/SavedDatasheetsModal';
 import { printDatasheet } from './utils/pdfGenerator';
 import { exportVectorPdf } from './utils/vectorPdfGenerator';
 import { CheckCircle2, AlertTriangle, Download } from 'lucide-react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { auth, googleProvider } from './firebase';
+import {
+  subscribeDatasheets,
+  createCloudDatasheet,
+  updateCloudDatasheet,
+  loadCloudDatasheet,
+  deleteCloudDatasheet,
+} from './services/datasheetsCloud';
 
 export default function App() {
   // Start with the Ball Valve template matching the user's reference HS-1200
@@ -18,9 +28,17 @@ export default function App() {
   const [scale, setScale] = useState<number>(0.92);
   const [inlineEdit, setInlineEdit] = useState<boolean>(false);
   const [isAiModalOpen, setIsAiModalOpen] = useState<boolean>(false);
+  const [isSavedModalOpen, setIsSavedModalOpen] = useState<boolean>(false);
+  const [savedList, setSavedList] = useState<SavedDatasheetSummary[]>([]);
+  const [activeSavedId, setActiveSavedId] = useState<string | null>(null);
+  const [isLoadingSaved, setIsLoadingSaved] = useState<boolean>(false);
+  const [isSaving, setIsSaving] = useState<boolean>(false);
   const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [sheetOverflow, setSheetOverflow] = useState<boolean>(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [isSigningIn, setIsSigningIn] = useState<boolean>(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wasMobile = useRef<boolean | null>(null);
 
@@ -65,9 +83,156 @@ export default function App() {
     setSheetOverflow((prev) => (prev === overflowing ? prev : overflowing));
   }, []);
 
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  const formatCloudError = (err: unknown): string => {
+    const raw = err instanceof Error ? err.message : String(err);
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.error === 'string') {
+        if (parsed.error.includes('Quota exceeded')) {
+          return 'Se alcanzó la cuota diaria gratuita de Firestore. La cuota se restablece mañana.';
+        }
+        if (parsed.error.includes('Missing or insufficient permissions')) {
+          return 'Permisos insuficientes en Firestore. Verificá tu sesión con Google.';
+        }
+        return parsed.error;
+      }
+    } catch {
+      // Plain error message
+    }
+    if (raw.includes('Quota exceeded')) {
+      return 'Se alcanzó la cuota diaria gratuita de Firestore. La cuota se restablece mañana.';
+    }
+    return raw;
+  };
+
+  useEffect(() => {
+    if (!authReady || !user) {
+      setSavedList([]);
+      setIsLoadingSaved(false);
+      return;
+    }
+
+    setIsLoadingSaved(true);
+    const unsubscribe = subscribeDatasheets(
+      user,
+      (items) => {
+        setSavedList(items);
+        setIsLoadingSaved(false);
+      },
+      (err) => {
+        setIsLoadingSaved(false);
+        showToast('Error al sincronizar nube: ' + formatCloudError(err));
+      }
+    );
+    return () => unsubscribe();
+  }, [authReady, user]);
+
+  const handleSignIn = async (): Promise<User | null> => {
+    setIsSigningIn(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      showToast(`Sesión iniciada: ${cred.user.email || cred.user.displayName}`);
+      return cred.user;
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        showToast('Inicio de sesión cancelado.');
+      } else {
+        showToast('No se pudo iniciar sesión: ' + formatCloudError(err));
+      }
+      return null;
+    } finally {
+      setIsSigningIn(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOut(auth);
+      setActiveSavedId(null);
+      setSavedList([]);
+      showToast('Sesión cerrada.');
+    } catch (err) {
+      showToast('Error al cerrar sesión: ' + formatCloudError(err));
+    }
+  };
+
+  const handleSaveDatasheet = async (forceNew = false) => {
+    setIsSaving(true);
+    try {
+      let activeUser = user;
+      if (!activeUser) {
+        activeUser = await handleSignIn();
+        if (!activeUser) {
+          showToast('Iniciá sesión con Google para guardar tus datasheets en la nube.');
+          return;
+        }
+      }
+
+      const isUpdate = Boolean(activeSavedId && !forceNew);
+      const record = isUpdate
+        ? await updateCloudDatasheet(activeUser, activeSavedId!, currentDoc)
+        : await createCloudDatasheet(activeUser, currentDoc);
+
+      setActiveSavedId(record.id);
+      setCurrentDoc(record.document);
+      showToast(
+        isUpdate
+          ? `Datasheet actualizado en la nube: ${record.tag}`
+          : `Datasheet guardado en la nube: ${record.tag}`
+      );
+    } catch (err: unknown) {
+      console.error(err);
+      showToast('Error al guardar: ' + formatCloudError(err));
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleLoadSaved = async (id: string) => {
+    const record = await loadCloudDatasheet(id);
+    setActiveSavedId(record.id);
+    setCurrentDoc(record.document);
+    showToast(`Datasheet cargado para editar: ${record.tag}`);
+  };
+
+  const handleDeleteSaved = async (
+    id: string,
+    password: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const result = await deleteCloudDatasheet(id, password);
+      if (!result.ok) {
+        return result;
+      }
+      if (activeSavedId === id) {
+        setActiveSavedId(null);
+      }
+      showToast('Datasheet eliminado de la nube correctamente.');
+      return { ok: true };
+    } catch (err: unknown) {
+      return {
+        ok: false,
+        error: formatCloudError(err) || 'Error al eliminar el datasheet.',
+      };
+    }
+  };
+
   const handleSelectTemplate = (templateId: string) => {
     const t = templates[templateId];
     if (t) {
+      setActiveSavedId(null);
       setCurrentDoc(JSON.parse(JSON.stringify(t)));
       showToast(`Plantilla cargada: ${t.header.tag} - ${t.header.equipmentType}`);
     }
@@ -77,11 +242,11 @@ export default function App() {
     setIsGeneratingPdf(true);
     try {
       const fileName = `${currentDoc.header.tag || 'Datasheet'}_ISA20.pdf`;
-      exportVectorPdf(currentDoc, fileName);
+      await exportVectorPdf(currentDoc, fileName);
       showToast(`PDF descargado (1 página A4, texto seleccionable): ${fileName}`);
     } catch (err: unknown) {
       console.error(err);
-      alert('Error al generar el PDF: ' + (err instanceof Error ? err.message : String(err)));
+      showToast('Error al generar el PDF: ' + (err instanceof Error ? err.message : String(err)));
     } finally {
       setIsGeneratingPdf(false);
     }
@@ -97,7 +262,10 @@ export default function App() {
       <HeaderBar
         currentDoc={currentDoc}
         onSelectTemplate={handleSelectTemplate}
-        onUpdateDocument={setCurrentDoc}
+        onUpdateDocument={(doc) => {
+          if (doc.id !== currentDoc.id) setActiveSavedId(null);
+          setCurrentDoc(doc);
+        }}
         onOpenAiAssistant={() => setIsAiModalOpen(true)}
         onExportPdf={handleExportPdf}
         onPrint={handlePrint}
@@ -108,6 +276,16 @@ export default function App() {
         onToggleInlineEdit={() => setInlineEdit(!inlineEdit)}
         activeTab={activeTab}
         onChangeActiveTab={setActiveTab}
+        activeSavedId={activeSavedId}
+        savedCount={savedList.length}
+        isSaving={isSaving}
+        onSaveDatasheet={() => handleSaveDatasheet(false)}
+        onOpenSavedModal={() => setIsSavedModalOpen(true)}
+        user={user}
+        authReady={authReady}
+        isSigningIn={isSigningIn}
+        onSignIn={handleSignIn}
+        onSignOut={handleSignOut}
       />
 
       {/* Main Workspace */}
@@ -202,9 +380,25 @@ export default function App() {
         onClose={() => setIsAiModalOpen(false)}
         currentDoc={currentDoc}
         onApplyDatasheet={(newDoc) => {
+          setActiveSavedId(null);
           setCurrentDoc(newDoc);
           showToast(`Datasheet generado para: ${newDoc.header.tag}`);
         }}
+      />
+
+      {/* Saved Datasheets Modal */}
+      <SavedDatasheetsModal
+        isOpen={isSavedModalOpen}
+        onClose={() => setIsSavedModalOpen(false)}
+        savedList={savedList}
+        activeSavedId={activeSavedId}
+        isLoading={isLoadingSaved}
+        onLoadSaved={handleLoadSaved}
+        onDeleteSaved={handleDeleteSaved}
+        onSaveCurrentAsNew={() => handleSaveDatasheet(true)}
+        user={user}
+        isSigningIn={isSigningIn}
+        onSignIn={handleSignIn}
       />
     </div>
   );

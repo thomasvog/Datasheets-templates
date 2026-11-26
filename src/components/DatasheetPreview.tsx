@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef } from 'react';
 import { DatasheetDocument, SectionBlock, PageDensity } from '../types/datasheet';
+import { getSectionTheme } from '../utils/sectionColors';
 
 interface DatasheetPreviewProps {
   document: DatasheetDocument;
@@ -10,11 +11,13 @@ interface DatasheetPreviewProps {
   onFitChange?: (overflowing: boolean) => void;
 }
 
-// Row geometry per density (px at 96dpi). Shared with the page-budget estimator.
+// Standardized uniform row height across all datasheets (5.6mm ≈ 21px at 96dpi)
+const STANDARD_ROW_HEIGHT_PX = 21;
+
 export const DENSITY_ROW: Record<PageDensity, { minH: number; padY: number }> = {
-  'ultra-compact': { minH: 12, padY: 0.5 },
-  compact: { minH: 14, padY: 1.5 },
-  standard: { minH: 17, padY: 2.5 },
+  'ultra-compact': { minH: STANDARD_ROW_HEIGHT_PX, padY: 0 },
+  compact: { minH: STANDARD_ROW_HEIGHT_PX, padY: 0 },
+  standard: { minH: STANDARD_ROW_HEIGHT_PX, padY: 0 },
 };
 
 export const DatasheetPreview: React.FC<DatasheetPreviewProps> = ({
@@ -144,11 +147,13 @@ export const DatasheetPreview: React.FC<DatasheetPreviewProps> = ({
           {/* Row 1: Logo/Company, Title, Tag & Sheet */}
           <div className="flex border-b border-black">
             {/* Company / Logo */}
-            <div className="w-[30%] p-1.5 border-r border-black flex flex-col justify-center items-center text-center bg-neutral-50/60">
-              <span className="font-extrabold text-[8.5pt] uppercase text-black">
-                {doc.header.companyName}
-              </span>
-              <span className="text-[5.5pt] text-neutral-600 uppercase font-semibold mt-0.5">
+            <div className="w-[30%] px-2 py-1 border-r border-black flex flex-col justify-center items-center text-center bg-white">
+              <img
+                src="/assets/aistudio/logo_PETROCUYO_Alta_01711fe4.jpg"
+                alt={doc.header.companyName || 'Petrocuyo'}
+                className="max-h-[36px] max-w-[92%] w-auto object-contain"
+              />
+              <span className="text-[5.2pt] text-neutral-600 uppercase font-semibold mt-0.5 tracking-tight">
                 Instrumentation &amp; Control Engineering
               </span>
             </div>
@@ -228,10 +233,10 @@ export const DatasheetPreview: React.FC<DatasheetPreviewProps> = ({
           </div>
         </div>
 
-        {/* 2. MAIN BODY: 2 SYMMETRICAL COLUMNS (Fills all available height down to Notes) */}
-        <div ref={columnsRef} className="flex flex-1 min-h-0 w-full border-b-[1.5px] border-black overflow-hidden">
+        {/* 2. MAIN BODY: 2 SYMMETRICAL COLUMNS (Unused space above Notes stays clean white) */}
+        <div ref={columnsRef} className="flex flex-1 min-h-0 w-full border-b-[1.5px] border-black overflow-hidden bg-white">
           {/* LEFT COLUMN */}
-          <div className="w-1/2 min-w-0 border-r-[1.5px] border-black flex flex-col justify-start divide-y divide-black">
+          <div className="w-1/2 min-w-0 border-r-[1.5px] border-black flex flex-col justify-start [&>*]:border-b [&>*]:border-black">
             {doc.leftSections.map((sec, secIdx) => (
               <RenderSection
                 key={sec.id || `left-${secIdx}`}
@@ -247,7 +252,7 @@ export const DatasheetPreview: React.FC<DatasheetPreviewProps> = ({
           </div>
 
           {/* RIGHT COLUMN */}
-          <div className="w-1/2 min-w-0 flex flex-col justify-start divide-y divide-black">
+          <div className="w-1/2 min-w-0 flex flex-col justify-start [&>*]:border-b [&>*]:border-black">
             {doc.rightSections.map((sec, secIdx) => (
               <RenderSection
                 key={sec.id || `right-${secIdx}`}
@@ -265,7 +270,7 @@ export const DatasheetPreview: React.FC<DatasheetPreviewProps> = ({
 
         {/* 3. BOTTOM SECTION: EXACTLY 5 FIXED ROWS OF NOTES */}
         <div
-          className="w-full flex border-b-[1.5px] border-black shrink-0 bg-white"
+          className="w-full flex shrink-0 bg-white"
           style={{ height: '78px', maxHeight: '78px', minHeight: '78px' }}
         >
           {/* Vertical NOTAS label on left edge */}
@@ -306,30 +311,6 @@ export const DatasheetPreview: React.FC<DatasheetPreviewProps> = ({
             ))}
           </div>
         </div>
-
-        {/* 4. FOOTER: APPROVAL SIGNATURES BLOCK (Height: ~26px) */}
-        {doc.approvals && doc.approvals.length > 0 && (
-          <div className="w-full grid grid-cols-4 divide-x divide-black text-[5.8pt] leading-tight bg-neutral-50 shrink-0 h-[26px]">
-            {doc.approvals.map((appr, aIdx) => (
-              <div key={aIdx} className="px-1.5 py-0.5 flex flex-col justify-between">
-                <div className="flex justify-between items-center text-neutral-600">
-                  <span className="font-bold uppercase text-black text-[5.5pt]">
-                    {appr.role}
-                  </span>
-                  <span className="text-neutral-700 font-medium">{appr.signatureDate}</span>
-                </div>
-                <div className="flex justify-between items-baseline font-bold text-neutral-900">
-                  <span className="truncate text-black">{appr.name}</span>
-                  {appr.company && (
-                    <span className="text-[5pt] text-neutral-500 font-normal ml-1">
-                      {appr.company}
-                    </span>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
       </div>
      </div>
     </div>
@@ -352,10 +333,15 @@ const RenderSection: React.FC<RenderSectionProps> = ({
   onUpdateRow,
   onUpdateScenario,
 }) => {
+  const theme = getSectionTheme(section);
+
   return (
     <div className="flex w-full min-w-0 flex-grow-0">
       {/* Vertical Section Label on left edge */}
-      <div className="w-[18px] bg-neutral-100 border-r border-black flex items-center justify-center p-0.5 select-none shrink-0">
+      <div
+        className="w-[18px] border-r border-black flex items-center justify-center p-0.5 select-none shrink-0"
+        style={{ backgroundColor: theme.hex }}
+      >
         <span className="writing-mode-vertical text-[6.5pt] font-black tracking-widest text-neutral-900 text-center uppercase">
           {section.name}
         </span>
@@ -368,17 +354,17 @@ const RenderSection: React.FC<RenderSectionProps> = ({
           <div className="w-full flex flex-col divide-y divide-neutral-200">
             {/* Header: same structure as a regular row, unit column has NO title */}
             <div
-              className="flex items-center px-[3px] bg-neutral-100 text-[5.6pt] font-black uppercase text-neutral-800"
-              style={{ minHeight: density.minH }}
+              className="flex items-center px-[3px] text-[6pt] font-black uppercase text-neutral-800 whitespace-nowrap"
+              style={{ height: density.minH, minHeight: density.minH, maxHeight: density.minH, backgroundColor: theme.hex }}
             >
-              <span className="w-[20px] text-right pr-1 shrink-0">#</span>
-              <span className="flex-1 min-w-0 self-stretch flex items-center px-1.5 border-l border-neutral-200">
-                CONDICIÓN DE PROCESO
+              <span className="w-[19px] text-right pr-1 shrink-0">#</span>
+              <span className="flex-1 min-w-0 self-stretch flex items-center px-1 border-l border-neutral-200 truncate">
+                CONDICIÓN
               </span>
-              <span className="w-[28px] shrink-0 self-stretch border-l border-neutral-200" />
-              <div className="w-[48%] shrink-0 min-w-0 self-stretch flex border-l border-neutral-200">
+              <span className="w-[26px] shrink-0 self-stretch border-l border-neutral-200" />
+              <div className="w-[52%] shrink-0 min-w-0 self-stretch flex border-l border-neutral-200">
                 <span className="flex-1 flex items-center justify-center">MÍN</span>
-                <span className="flex-1 flex items-center justify-center border-l border-neutral-200 bg-neutral-200/60">
+                <span className="flex-1 flex items-center justify-center border-l border-neutral-200">
                   NORM
                 </span>
                 <span className="flex-1 flex items-center justify-center border-l border-neutral-200">MÁX</span>
@@ -389,23 +375,26 @@ const RenderSection: React.FC<RenderSectionProps> = ({
             {section.scenarios.map((scen, sIdx) => (
               <div
                 key={sIdx}
-                className="flex items-center px-[3px] hover:bg-neutral-50"
-                style={{ minHeight: density.minH, paddingTop: density.padY, paddingBottom: density.padY }}
+                className="flex items-center px-[3px] text-[6pt] leading-[1.15] whitespace-nowrap hover:bg-neutral-50"
+                style={{ height: density.minH, minHeight: density.minH, maxHeight: density.minH }}
               >
-                <span className="w-[20px] text-right pr-1 text-neutral-500 font-mono text-[5.8pt] shrink-0 font-medium">
+                <span className="w-[19px] text-right pr-1 text-neutral-500 font-mono text-[6pt] shrink-0 font-medium">
                   {scen.num}
                 </span>
-                <span className="flex-1 min-w-0 self-stretch flex items-center px-1.5 font-semibold text-neutral-800 break-words border-l border-neutral-200 text-[6.7pt] leading-[1.15]">
-                  {scen.label}
+                <span
+                  title={scen.label}
+                  className="flex-1 min-w-0 self-stretch flex items-center px-1 font-semibold text-neutral-800 border-l border-neutral-200 text-[6pt] leading-[1.15] overflow-hidden"
+                >
+                  <span className="truncate block w-full">{scen.label}</span>
                 </span>
-                <span className="w-[28px] self-stretch flex items-center justify-center text-neutral-600 font-mono text-[5.8pt] border-l border-neutral-200 shrink-0">
+                <span className="w-[26px] self-stretch flex items-center justify-center text-neutral-600 font-mono text-[6pt] border-l border-neutral-200 shrink-0 whitespace-nowrap">
                   {scen.unit}
                 </span>
-                <div className="w-[48%] shrink-0 min-w-0 self-stretch flex border-l border-neutral-200">
+                <div className="w-[52%] shrink-0 min-w-0 self-stretch flex border-l border-neutral-200">
                   {(['min', 'norm', 'max'] as const).map((f, i) => (
                     <div
                       key={f}
-                      className={`flex-1 min-w-0 flex items-center justify-center ${
+                      className={`flex-1 min-w-0 flex items-center justify-center overflow-hidden ${
                         i > 0 ? 'border-l border-neutral-200' : ''
                       } ${f === 'norm' ? 'bg-neutral-50' : ''}`}
                     >
@@ -414,13 +403,14 @@ const RenderSection: React.FC<RenderSectionProps> = ({
                           type="text"
                           value={scen[f]}
                           onChange={(e) => onUpdateScenario(sIdx, f, e.target.value)}
-                          className={`w-full text-center bg-transparent text-[6.8pt] focus:bg-blue-50 focus:outline-none ${
+                          className={`w-full text-center bg-transparent text-[6pt] focus:bg-blue-50 focus:outline-none ${
                             f === 'norm' ? 'font-bold' : ''
                           }`}
                         />
                       ) : (
                         <span
-                          className={`font-mono text-[6.8pt] ${
+                          title={scen[f]}
+                          className={`font-mono text-[6pt] truncate px-0.5 ${
                             f === 'norm' ? 'font-bold text-black' : 'font-medium text-neutral-800'
                           }`}
                         >
@@ -439,35 +429,40 @@ const RenderSection: React.FC<RenderSectionProps> = ({
         {section.rows.map((row, rIdx) => (
           <div
             key={rIdx}
-            className="flex items-center px-[3px] hover:bg-neutral-50"
-            style={{ minHeight: density.minH, paddingTop: density.padY, paddingBottom: density.padY }}
+            className="flex items-center px-[3px] text-[6pt] leading-[1.15] whitespace-nowrap hover:bg-neutral-50"
+            style={{ height: density.minH, minHeight: density.minH, maxHeight: density.minH }}
           >
             {/* Row Number */}
-            <span className="w-[20px] text-right pr-1 text-neutral-500 font-mono text-[5.8pt] shrink-0 font-medium">
+            <span className="w-[19px] text-right pr-1 text-neutral-500 font-mono text-[6pt] shrink-0 font-medium">
               {row.num}
             </span>
 
             {/* Parameter Label */}
-            <span className="flex-1 min-w-0 self-stretch flex items-center px-1.5 font-semibold text-neutral-800 break-words border-l border-neutral-200 text-[6.7pt] leading-[1.15]">
-              {row.label}
+            <span
+              title={row.label}
+              className="flex-1 min-w-0 self-stretch flex items-center px-1 font-semibold text-neutral-800 border-l border-neutral-200 text-[6pt] leading-[1.15] overflow-hidden"
+            >
+              <span className="truncate block w-full">{row.label}</span>
             </span>
 
             {/* Unit Column (always consistent) */}
-            <span className="w-[28px] self-stretch flex items-center justify-center text-neutral-600 font-mono text-[5.8pt] border-l border-neutral-200 shrink-0">
+            <span className="w-[26px] self-stretch flex items-center justify-center text-neutral-600 font-mono text-[6pt] border-l border-neutral-200 shrink-0 whitespace-nowrap">
               {row.unit || ''}
             </span>
 
             {/* Value Column */}
-            <div className="w-[48%] shrink-0 min-w-0 self-stretch flex items-center px-1.5 text-left font-bold text-black border-l border-neutral-200 break-words text-[7.2pt] leading-[1.15]">
+            <div className="w-[52%] shrink-0 min-w-0 self-stretch flex items-center px-1.5 text-left font-bold text-black border-l border-neutral-200 text-[6pt] leading-[1.15] overflow-hidden">
               {inlineEdit ? (
                 <input
                   type="text"
                   value={row.value}
                   onChange={(e) => onUpdateRow(rIdx, e.target.value)}
-                  className="w-full min-w-0 bg-transparent font-bold focus:bg-blue-50 focus:outline-none px-0.5"
+                  className="w-full min-w-0 bg-transparent text-[6pt] font-bold focus:bg-blue-50 focus:outline-none px-0.5"
                 />
               ) : (
-                <span>{row.value}</span>
+                <span title={row.value} className="truncate block w-full">
+                  {row.value}
+                </span>
               )}
             </div>
           </div>

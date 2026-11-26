@@ -1,12 +1,15 @@
 import express, { Request, Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
+import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI } from '@google/genai';
 import { templates } from './src/data/templates.js';
 import { validateDatasheetFit } from './src/utils/pageBudget.js';
 import { normalizeDatasheet } from './src/utils/normalizeDoc.js';
+import type { SavedDatasheetRecord, SavedDatasheetSummary } from './src/types/datasheet.js';
 
 dotenv.config();
 
@@ -15,8 +18,8 @@ const __dirname = path.dirname(__filename);
 const isProd = process.env.NODE_ENV === 'production' || process.argv.includes('--prod');
 const port = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
-// Model is configurable: set GEMINI_MODEL in .env if the default is not available for your key.
-const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+// Model is configurable: set GEMINI_MODEL in env if overriding the default.
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
 
 // Lazy client: only created when a key exists, so the server starts cleanly without one.
 let aiClient: GoogleGenAI | null = null;
@@ -32,7 +35,51 @@ function getAiClient(): GoogleGenAI | null {
   return aiClient;
 }
 
+const SAVED_DATASHEETS_DIR = path.resolve(__dirname, 'data', 'datasheets');
+const SAFE_ID_REGEX = /^[a-zA-Z0-9_-]{1,80}$/;
+const DELETE_SALT = 'isa20_ds_del_v1';
+const DEFAULT_DELETE_HASH_HEX =
+  '4ecb7979f6192be4d3ba8e7f197ef6394d696b52d2247caacb364165a8440f4746d2e442bce95c7d00ffc3bddc9f572a9e4dffda64834821942e3e8b9d9efa24';
+
+function ensureSavedDir(): void {
+  fs.mkdirSync(SAVED_DATASHEETS_DIR, { recursive: true });
+}
+
+function resolveSavedFilePath(id: string): string | null {
+  if (!SAFE_ID_REGEX.test(id)) return null;
+  const resolved = path.resolve(SAVED_DATASHEETS_DIR, `${id}.json`);
+  if (!resolved.startsWith(SAVED_DATASHEETS_DIR + path.sep)) return null;
+  return resolved;
+}
+
+function toSummary(record: SavedDatasheetRecord): SavedDatasheetSummary {
+  return {
+    id: record.id,
+    tag: record.tag,
+    documentTitle: record.documentTitle,
+    equipmentType: record.equipmentType,
+    project: record.project,
+    category: record.category,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  };
+}
+
+function verifyDeletePassword(candidate: unknown): boolean {
+  if (typeof candidate !== 'string' || candidate.length === 0) return false;
+  const envPass = process.env.DELETE_PASSWORD;
+  if (envPass && envPass.trim().length > 0) {
+    const expected = crypto.scryptSync(envPass, 'env_delete_check', 64);
+    const actual = crypto.scryptSync(candidate, 'env_delete_check', 64);
+    return crypto.timingSafeEqual(expected, actual);
+  }
+  const expected = Buffer.from(DEFAULT_DELETE_HASH_HEX, 'hex');
+  const actual = crypto.scryptSync(candidate, DELETE_SALT, 64);
+  return actual.length === expected.length && crypto.timingSafeEqual(expected, actual);
+}
+
 async function startServer() {
+  ensureSavedDir();
   const app = express();
   app.use(express.json({ limit: '10mb' }));
 
@@ -90,6 +137,169 @@ async function startServer() {
     }
   });
 
+  // GET /api/datasheets - list all saved datasheets
+  app.get('/api/datasheets', (_req: Request, res: Response) => {
+    try {
+      ensureSavedDir();
+      const files = fs.readdirSync(SAVED_DATASHEETS_DIR).filter((f) => f.endsWith('.json'));
+      const datasheets: SavedDatasheetSummary[] = [];
+
+      for (const file of files) {
+        try {
+          const fullPath = path.resolve(SAVED_DATASHEETS_DIR, file);
+          if (!fullPath.startsWith(SAVED_DATASHEETS_DIR + path.sep)) continue;
+          const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf-8')) as SavedDatasheetRecord;
+          if (parsed && typeof parsed.id === 'string' && parsed.document) {
+            datasheets.push(toSummary(parsed));
+          }
+        } catch {
+          // Ignore malformed entry
+        }
+      }
+
+      datasheets.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+      return res.json({ success: true, datasheets });
+    } catch (err: unknown) {
+      return res.status(500).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'Error al listar datasheets guardados',
+      });
+    }
+  });
+
+  // GET /api/datasheets/:id - load one saved datasheet
+  app.get('/api/datasheets/:id', (req: Request, res: Response) => {
+    const filePath = resolveSavedFilePath(req.params.id);
+    if (!filePath) {
+      return res.status(400).json({ success: false, error: 'ID de datasheet inválido.' });
+    }
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ success: false, error: 'Datasheet no encontrado.' });
+    }
+    try {
+      const record = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as SavedDatasheetRecord;
+      return res.json({ success: true, record });
+    } catch (err: unknown) {
+      return res.status(500).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'Error al leer el datasheet guardado',
+      });
+    }
+  });
+
+  // POST /api/datasheets - create a new saved datasheet
+  app.post('/api/datasheets', (req: Request, res: Response) => {
+    try {
+      ensureSavedDir();
+      const rawDoc = req.body?.document ?? req.body;
+      const doc = normalizeDatasheet(rawDoc);
+      const id = `ds-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
+      const filePath = resolveSavedFilePath(id);
+      if (!filePath) {
+        return res.status(400).json({ success: false, error: 'No se pudo generar un ID válido.' });
+      }
+      const now = new Date().toISOString();
+      const record: SavedDatasheetRecord = {
+        id,
+        tag: doc.header.tag || 'SIN-TAG',
+        documentTitle: doc.header.documentTitle || 'DATA SHEET',
+        equipmentType: doc.header.equipmentType || '',
+        project: doc.header.project || '',
+        category: doc.category,
+        createdAt: now,
+        updatedAt: now,
+        document: { ...doc, id },
+      };
+      fs.writeFileSync(filePath, JSON.stringify(record, null, 2), 'utf-8');
+      return res.status(201).json({ success: true, record });
+    } catch (err: unknown) {
+      return res.status(400).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'No se pudo guardar el datasheet',
+      });
+    }
+  });
+
+  // PUT /api/datasheets/:id - update an existing saved datasheet
+  app.put('/api/datasheets/:id', (req: Request, res: Response) => {
+    const filePath = resolveSavedFilePath(req.params.id);
+    if (!filePath) {
+      return res.status(400).json({ success: false, error: 'ID de datasheet inválido.' });
+    }
+    try {
+      ensureSavedDir();
+      const rawDoc = req.body?.document ?? req.body;
+      const doc = normalizeDatasheet(rawDoc);
+      let createdAt = new Date().toISOString();
+      if (fs.existsSync(filePath)) {
+        try {
+          const existing = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as SavedDatasheetRecord;
+          if (existing?.createdAt) createdAt = existing.createdAt;
+        } catch {
+          // Use current timestamp fallback
+        }
+      }
+      const now = new Date().toISOString();
+      const record: SavedDatasheetRecord = {
+        id: req.params.id,
+        tag: doc.header.tag || 'SIN-TAG',
+        documentTitle: doc.header.documentTitle || 'DATA SHEET',
+        equipmentType: doc.header.equipmentType || '',
+        project: doc.header.project || '',
+        category: doc.category,
+        createdAt,
+        updatedAt: now,
+        document: { ...doc, id: req.params.id },
+      };
+      fs.writeFileSync(filePath, JSON.stringify(record, null, 2), 'utf-8');
+      return res.json({ success: true, record });
+    } catch (err: unknown) {
+      return res.status(400).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'No se pudo actualizar el datasheet',
+      });
+    }
+  });
+
+  // POST /api/datasheets/verify-delete-password - verify admin password server-side before Firestore delete
+  app.post('/api/datasheets/verify-delete-password', (req: Request, res: Response) => {
+    const password = req.body?.password ?? req.headers['x-delete-password'];
+    if (!verifyDeletePassword(password)) {
+      return res.status(401).json({
+        success: false,
+        error: 'Contraseña incorrecta. No se puede eliminar el datasheet.',
+      });
+    }
+    return res.json({ success: true });
+  });
+
+  // DELETE /api/datasheets/:id - delete saved datasheet (password required)
+  app.delete('/api/datasheets/:id', (req: Request, res: Response) => {
+    const password = req.body?.password ?? req.headers['x-delete-password'];
+    if (!verifyDeletePassword(password)) {
+      return res.status(401).json({
+        success: false,
+        error: 'Contraseña incorrecta. No se puede eliminar el datasheet.',
+      });
+    }
+    const filePath = resolveSavedFilePath(req.params.id);
+    if (!filePath) {
+      return res.status(400).json({ success: false, error: 'ID de datasheet inválido.' });
+    }
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ success: false, error: 'Datasheet no encontrado.' });
+    }
+    try {
+      fs.unlinkSync(filePath);
+      return res.json({ success: true });
+    } catch (err: unknown) {
+      return res.status(500).json({
+        success: false,
+        error: err instanceof Error ? err.message : 'Error al eliminar el datasheet',
+      });
+    }
+  });
+
   // POST /api/ai/suggest-specs - AI assistant using Gemini
   app.post('/api/ai/suggest-specs', async (req: Request, res: Response) => {
     const { prompt, category, currentDoc } = req.body;
@@ -102,7 +312,7 @@ async function startServer() {
     if (!ai) {
       return res.status(503).json({
         success: false,
-        error: 'GEMINI_API_KEY no está configurada en el servidor. Definila en .env (ver .env.example) y reiniciá.',
+        error: 'GEMINI_API_KEY no está configurada en el servidor. Verificala en Settings > Secrets o en las variables de entorno del servidor.',
       });
     }
 

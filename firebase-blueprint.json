@@ -1,0 +1,86 @@
+{
+  "entities": {
+    "DatasheetRecord": {
+      "title": "DatasheetRecord",
+      "description": "Saved ISA-20 industrial instrumentation datasheet record owned by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique document identifier matching the Firestore document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Authentication UID of the user who created the datasheet.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tag": {
+          "type": "string",
+          "description": "Instrument TAG identifier (e.g., HS-1200, FT-3012).",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "documentTitle": {
+          "type": "string",
+          "description": "Datasheet document title.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "equipmentType": {
+          "type": "string",
+          "description": "Equipment type description.",
+          "maxLength": 160
+        },
+        "project": {
+          "type": "string",
+          "description": "Project name or reference.",
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "description": "Instrument category.",
+          "enum": ["valve", "flowmeter", "pressure", "temperature"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-update timestamp."
+        },
+        "document": {
+          "type": "object",
+          "description": "Structured ISA-20 DatasheetDocument payload stored as a native map."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "tag",
+        "documentTitle",
+        "equipmentType",
+        "project",
+        "category",
+        "createdAt",
+        "updatedAt",
+        "document"
+      ]
+    }
+  },
+  "firestore": {
+    "/datasheets/{datasheetId}": {
+      "schema": {
+        "$ref": "#/entities/DatasheetRecord"
+      },
+      "description": "Collection of saved industrial datasheets scoped to their authenticated owner or an administrator."
+    }
+  }
+}

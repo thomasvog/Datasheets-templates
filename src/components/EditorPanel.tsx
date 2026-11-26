@@ -5,15 +5,27 @@ import {
   DataRow,
   ScenarioItem,
   DatasheetNote,
-  ApprovalSignature,
+  SectionGroup,
 } from '../types/datasheet';
 import {
   Plus,
   Trash2,
   FileCheck2,
+  ArrowUp,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  GripVertical,
 } from 'lucide-react';
 import { validateDatasheetFit } from '../utils/pageBudget';
 import { MAX_NOTES } from '../utils/normalizeDoc';
+import {
+  getSectionNextRowNumber,
+  getSectionSeriesBase,
+  moveSectionAcrossColumns,
+  moveSectionInColumn,
+} from '../utils/renumberSections';
+import { getSectionTheme, SECTION_GROUP_THEMES } from '../utils/sectionColors';
 
 interface EditorPanelProps {
   document: DatasheetDocument;
@@ -25,6 +37,10 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
   onUpdateDocument,
 }) => {
   const [activeTab, setActiveTab] = useState<'header' | 'left' | 'right' | 'notes'>('header');
+  const [dragReadyIdx, setDragReadyIdx] = useState<number | null>(null);
+  const [dragSource, setDragSource] = useState<{ column: 'left' | 'right'; index: number } | null>(null);
+  const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
+  const [dragOverTab, setDragOverTab] = useState<'left' | 'right' | null>(null);
   const validation = validateDatasheetFit(doc);
 
   // Update Header field
@@ -52,14 +68,31 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
   };
 
   const handleAddRow = (column: 'left' | 'right', sectionIdx: number) => {
-    updateSection(column, sectionIdx, (sec) => {
-      const last = sec.rows.length > 0 ? Number(sec.rows[sec.rows.length - 1].num) : NaN;
-      const nextNum = Number.isNaN(last) ? (sec.rows.length > 0 ? 'NEW' : 100) : last + 1;
-      return {
-        ...sec,
-        rows: [...sec.rows, { num: nextNum, label: 'Nuevo Parámetro', value: '-', unit: '' }],
-      };
-    });
+    const nextNum = getSectionNextRowNumber(doc, column, sectionIdx);
+    updateSection(column, sectionIdx, (sec) => ({
+      ...sec,
+      rows: [...sec.rows, { num: nextNum, label: 'Nuevo Parámetro', value: '-', unit: '' }],
+    }));
+  };
+
+  const handleMoveSectionInColumn = (
+    column: 'left' | 'right',
+    fromIdx: number,
+    toIdx: number
+  ) => {
+    onUpdateDocument(moveSectionInColumn(doc, column, fromIdx, toIdx));
+  };
+
+  const handleMoveSectionToOppositeColumn = (fromColumn: 'left' | 'right', fromIdx: number) => {
+    const toColumn = fromColumn === 'left' ? 'right' : 'left';
+    onUpdateDocument(moveSectionAcrossColumns(doc, fromColumn, fromIdx, toColumn));
+  };
+
+  const resetDragState = () => {
+    setDragReadyIdx(null);
+    setDragSource(null);
+    setDragOverIdx(null);
+    setDragOverTab(null);
   };
 
   const handleRemoveRow = (column: 'left' | 'right', sectionIdx: number, rowIdx: number) => {
@@ -114,13 +147,6 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
     });
   };
 
-  // Signatures
-  const handleSignatureChange = (idx: number, field: keyof ApprovalSignature, value: string) => {
-    const updated = [...doc.approvals];
-    updated[idx] = { ...updated[idx], [field]: value };
-    onUpdateDocument({ ...doc, approvals: updated });
-  };
-
   return (
     <div className="h-full flex flex-col bg-neutral-900 border-r border-neutral-800 text-neutral-200">
       {/* Tab navigation */}
@@ -137,8 +163,26 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
         </button>
         <button
           onClick={() => setActiveTab('left')}
+          onDragOver={(e) => {
+            if (dragSource && dragSource.column === 'right') {
+              e.preventDefault();
+              setDragOverTab('left');
+            }
+          }}
+          onDragLeave={() => {
+            if (dragOverTab === 'left') setDragOverTab(null);
+          }}
+          onDrop={(e) => {
+            if (dragSource && dragSource.column === 'right') {
+              e.preventDefault();
+              onUpdateDocument(moveSectionAcrossColumns(doc, 'right', dragSource.index, 'left'));
+              resetDragState();
+            }
+          }}
           className={`flex-1 py-2.5 px-3 text-center transition-colors border-b-2 ${
-            activeTab === 'left'
+            dragOverTab === 'left'
+              ? 'border-emerald-400 text-emerald-300 bg-emerald-950/40'
+              : activeTab === 'left'
               ? 'border-blue-500 text-blue-400 bg-neutral-900'
               : 'border-transparent text-neutral-400 hover:text-neutral-200'
           }`}
@@ -147,8 +191,26 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
         </button>
         <button
           onClick={() => setActiveTab('right')}
+          onDragOver={(e) => {
+            if (dragSource && dragSource.column === 'left') {
+              e.preventDefault();
+              setDragOverTab('right');
+            }
+          }}
+          onDragLeave={() => {
+            if (dragOverTab === 'right') setDragOverTab(null);
+          }}
+          onDrop={(e) => {
+            if (dragSource && dragSource.column === 'left') {
+              e.preventDefault();
+              onUpdateDocument(moveSectionAcrossColumns(doc, 'left', dragSource.index, 'right'));
+              resetDragState();
+            }
+          }}
           className={`flex-1 py-2.5 px-3 text-center transition-colors border-b-2 ${
-            activeTab === 'right'
+            dragOverTab === 'right'
+              ? 'border-emerald-400 text-emerald-300 bg-emerald-950/40'
+              : activeTab === 'right'
               ? 'border-blue-500 text-blue-400 bg-neutral-900'
               : 'border-transparent text-neutral-400 hover:text-neutral-200'
           }`}
@@ -163,7 +225,7 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
               : 'border-transparent text-neutral-400 hover:text-neutral-200'
           }`}
         >
-          Notas & Firmas
+          Notas ({doc.notes.length}/{MAX_NOTES})
         </button>
       </div>
 
@@ -347,45 +409,183 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
         )}
 
         {/* TAB 2 & 3: COLUMN SECTIONS */}
-        {(activeTab === 'left' || activeTab === 'right') && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase text-neutral-400">
-                Secciones ({activeTab === 'left' ? 'Columna Izquierda' : 'Columna Derecha'})
-              </span>
-            </div>
+        {(activeTab === 'left' || activeTab === 'right') && (() => {
+          const currentColumn = activeTab;
+          const sections = currentColumn === 'left' ? doc.leftSections : doc.rightSections;
+          const oppositeLabel = currentColumn === 'left' ? 'Der' : 'Izq';
 
-            {(activeTab === 'left' ? doc.leftSections : doc.rightSections).map((sec, sIdx) => (
-              <div
-                key={sec.id || sIdx}
-                className="bg-neutral-950 border border-neutral-800 rounded-lg p-3 space-y-3"
-              >
-                {/* Section header */}
-                <div className="flex items-center justify-between border-b border-neutral-800 pb-2">
-                  <div className="flex items-center gap-2">
-                    <span className="px-1.5 py-0.5 bg-neutral-800 font-mono text-[10px] text-blue-400 font-bold rounded">
-                      SEC {sIdx + 1}
-                    </span>
-                    <input
-                      type="text"
-                      value={sec.name}
-                      onChange={(e) =>
-                        updateSection(activeTab as 'left' | 'right', sIdx, (sec) => ({
-                          ...sec,
-                          name: e.target.value,
-                        }))
-                      }
-                      className="bg-transparent font-bold text-white text-xs border-b border-neutral-700 focus:border-blue-500 focus:outline-none px-1"
-                    />
-                  </div>
-                  <button
-                    onClick={() => handleAddRow(activeTab, sIdx)}
-                    className="flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Agregar Fila</span>
-                  </button>
+          return (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold uppercase text-neutral-400">
+                  Secciones ({currentColumn === 'left' ? 'Columna Izquierda' : 'Columna Derecha'})
+                </span>
+                <span className="text-[10px] text-neutral-500">
+                  Mover renumera todo (menor a mayor)
+                </span>
+              </div>
+
+              {sections.length === 0 && (
+                <div className="bg-neutral-950 border border-dashed border-neutral-800 rounded-lg p-5 text-center text-neutral-500 text-xs">
+                  No hay secciones en esta columna. Puedes mover secciones desde la otra columna.
                 </div>
+              )}
+
+              {sections.map((sec, sIdx) => {
+                const seriesBase = getSectionSeriesBase(doc, currentColumn, sIdx);
+                const sectionTheme = getSectionTheme(sec);
+                const isDraggingThis =
+                  dragSource?.column === currentColumn && dragSource.index === sIdx;
+                const isDropTarget =
+                  dragSource?.column === currentColumn &&
+                  dragOverIdx === sIdx &&
+                  dragSource.index !== sIdx;
+
+                return (
+                  <div
+                    key={sec.id || sIdx}
+                    draggable={dragReadyIdx === sIdx}
+                    onDragStart={(e) => {
+                      setDragSource({ column: currentColumn, index: sIdx });
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', `${currentColumn}:${sIdx}`);
+                    }}
+                    onDragOver={(e) => {
+                      if (dragSource && dragSource.column === currentColumn) {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'move';
+                        if (dragOverIdx !== sIdx) setDragOverIdx(sIdx);
+                      }
+                    }}
+                    onDrop={(e) => {
+                      if (dragSource && dragSource.column === currentColumn) {
+                        e.preventDefault();
+                        handleMoveSectionInColumn(currentColumn, dragSource.index, sIdx);
+                        resetDragState();
+                      }
+                    }}
+                    onDragEnd={resetDragState}
+                    className={`bg-neutral-950 border rounded-lg p-3 space-y-3 transition-all ${
+                      isDraggingThis
+                        ? 'opacity-50 border-blue-500/60'
+                        : isDropTarget
+                        ? 'border-blue-500 ring-1 ring-blue-500/50 bg-blue-950/10'
+                        : 'border-neutral-800'
+                    }`}
+                  >
+                    {/* Section header */}
+                    <div className="flex items-center justify-between gap-2 border-b border-neutral-800 pb-2">
+                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onMouseDown={() => setDragReadyIdx(sIdx)}
+                          onMouseUp={() => setDragReadyIdx(null)}
+                          className="p-0.5 text-neutral-500 hover:text-neutral-200 cursor-grab active:cursor-grabbing shrink-0"
+                          title="Arrastrar para reordenar sección"
+                          aria-label="Arrastrar sección"
+                        >
+                          <GripVertical className="w-3.5 h-3.5" />
+                        </button>
+                        <span
+                          className="px-1.5 py-0.5 bg-neutral-800 font-mono text-[10px] text-blue-400 font-bold rounded shrink-0"
+                          title={`Serie ${seriesBase}`}
+                        >
+                          {seriesBase}s
+                        </span>
+                        <input
+                          type="text"
+                          value={sec.name}
+                          onChange={(e) =>
+                            updateSection(currentColumn, sIdx, (cur) => ({
+                              ...cur,
+                              name: e.target.value,
+                            }))
+                          }
+                          className="min-w-0 flex-1 bg-transparent font-bold text-white text-xs border-b border-neutral-700 focus:border-blue-500 focus:outline-none px-1"
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleMoveSectionInColumn(currentColumn, sIdx, sIdx - 1)}
+                          disabled={sIdx === 0}
+                          className="p-1 rounded bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white hover:border-neutral-600 disabled:opacity-30 disabled:cursor-not-allowed"
+                          title="Subir sección"
+                          aria-label="Subir sección"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveSectionInColumn(currentColumn, sIdx, sIdx + 1)}
+                          disabled={sIdx === sections.length - 1}
+                          className="p-1 rounded bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white hover:border-neutral-600 disabled:opacity-30 disabled:cursor-not-allowed"
+                          title="Bajar sección"
+                          aria-label="Bajar sección"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveSectionToOppositeColumn(currentColumn, sIdx)}
+                          className="flex items-center gap-0.5 px-1.5 py-1 rounded bg-neutral-900 border border-neutral-800 text-[10px] text-neutral-300 hover:text-blue-300 hover:border-blue-700"
+                          title={`Mover a Columna ${oppositeLabel === 'Der' ? 'Derecha' : 'Izquierda'}`}
+                        >
+                          {currentColumn === 'left' ? (
+                            <>
+                              <span>{oppositeLabel}</span>
+                              <ArrowRight className="w-3 h-3" />
+                            </>
+                          ) : (
+                            <>
+                              <ArrowLeft className="w-3 h-3" />
+                              <span>{oppositeLabel}</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAddRow(currentColumn, sIdx)}
+                          className="flex items-center gap-0.5 px-1.5 py-1 text-[11px] text-blue-400 hover:text-blue-300"
+                          title="Agregar fila a esta sección"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Fila</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Semantic color group bar */}
+                    <div className="flex items-center justify-between gap-2 text-[10px] text-neutral-400">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="inline-block w-2.5 h-2.5 rounded-sm border border-neutral-600"
+                          style={{ backgroundColor: sectionTheme.hex }}
+                        />
+                        <span>Color encabezado:</span>
+                      </div>
+                      <select
+                        value={sectionTheme.group}
+                        onChange={(e) =>
+                          updateSection(currentColumn, sIdx, (cur) => ({
+                            ...cur,
+                            group: e.target.value as SectionGroup,
+                          }))
+                        }
+                        className="bg-neutral-900 border border-neutral-800 rounded px-1.5 py-0.5 text-[10px] text-neutral-200 focus:border-blue-500 focus:outline-none"
+                      >
+                        <option value="installation">
+                          {SECTION_GROUP_THEMES.installation.label} (Azul pastel)
+                        </option>
+                        <option value="instrument">
+                          {SECTION_GROUP_THEMES.instrument.label} (Verde pastel)
+                        </option>
+                        <option value="accessories">
+                          {SECTION_GROUP_THEMES.accessories.label} (Durazno pastel)
+                        </option>
+                      </select>
+                    </div>
 
                 {/* Scenario items if present */}
                 {sec.isScenarioTable && sec.scenarios && (
@@ -502,9 +702,11 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
                   ))}
                 </div>
               </div>
-            ))}
-          </div>
-        )}
+                );
+              })}
+            </div>
+          );
+        })()}
 
         {/* TAB 4: NOTES & SIGNATURES */}
         {activeTab === 'notes' && (
@@ -545,51 +747,6 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Approvals Section */}
-            <div className="space-y-2 pt-3 border-t border-neutral-800">
-              <h3 className="text-xs font-bold uppercase text-neutral-400 tracking-wider">
-                Firmas y Aprobaciones del Proyecto
-              </h3>
-
-              <div className="space-y-2">
-                {doc.approvals.map((appr, aIdx) => (
-                  <div
-                    key={aIdx}
-                    className="p-2 bg-neutral-950 border border-neutral-800 rounded space-y-1.5"
-                  >
-                    <div className="flex justify-between items-center text-[10px] text-neutral-400 font-bold uppercase">
-                      <span>{appr.role}</span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      <input
-                        type="text"
-                        placeholder="Nombre / Cargo"
-                        value={appr.name}
-                        onChange={(e) => handleSignatureChange(aIdx, 'name', e.target.value)}
-                        className="bg-neutral-800 border border-neutral-700 rounded px-2 py-1 text-white text-[11px]"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Fecha"
-                        value={appr.signatureDate}
-                        onChange={(e) =>
-                          handleSignatureChange(aIdx, 'signatureDate', e.target.value)
-                        }
-                        className="bg-neutral-800 border border-neutral-700 rounded px-2 py-1 text-white text-[11px]"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Empresa"
-                        value={appr.company || ''}
-                        onChange={(e) => handleSignatureChange(aIdx, 'company', e.target.value)}
-                        className="bg-neutral-800 border border-neutral-700 rounded px-2 py-1 text-white text-[11px]"
-                      />
-                    </div>
                   </div>
                 ))}
               </div>

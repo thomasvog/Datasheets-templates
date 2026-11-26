@@ -8,7 +8,9 @@ import type {
   PageDensity,
   ScenarioItem,
   SectionBlock,
+  SectionGroup,
 } from '../types/datasheet';
+import { VALID_SECTION_GROUPS } from './sectionColors';
 
 export const MAX_NOTES = 5;
 export const MAX_APPROVALS = 4;
@@ -101,6 +103,12 @@ function normalizeSections(raw: unknown, prefix: string): SectionBlock[] {
       name: str(rawSec.name, `SECCIÓN ${sIdx + 1}`),
       rows,
     };
+    if (
+      typeof rawSec.group === 'string' &&
+      VALID_SECTION_GROUPS.includes(rawSec.group as SectionGroup)
+    ) {
+      section.group = rawSec.group as SectionGroup;
+    }
     // A scenario table is only meaningful when it has scenarios.
     if (scenarios.length > 0) {
       section.isScenarioTable = true;

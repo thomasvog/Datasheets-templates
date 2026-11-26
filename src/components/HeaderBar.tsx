@@ -9,8 +9,14 @@ import {
   FileCheck2,
   AlertTriangle,
   Edit3,
+  Save,
+  FolderOpen,
+  LogIn,
+  LogOut,
+  Cloud,
 } from 'lucide-react';
-import { DatasheetDocument, PageDensity } from '../types/datasheet';
+import type { User } from 'firebase/auth';
+import { DatasheetDocument } from '../types/datasheet';
 import { validateDatasheetFit } from '../utils/pageBudget';
 import { templates } from '../data/templates';
 import { normalizeDatasheet } from '../utils/normalizeDoc';
@@ -29,6 +35,16 @@ interface HeaderBarProps {
   onToggleInlineEdit: () => void;
   activeTab: 'editor' | 'preview' | 'split';
   onChangeActiveTab: (tab: 'editor' | 'preview' | 'split') => void;
+  activeSavedId: string | null;
+  savedCount: number;
+  isSaving: boolean;
+  onSaveDatasheet: () => void;
+  onOpenSavedModal: () => void;
+  user: User | null;
+  authReady: boolean;
+  isSigningIn: boolean;
+  onSignIn: () => void;
+  onSignOut: () => void;
 }
 
 export const HeaderBar: React.FC<HeaderBarProps> = ({
@@ -45,17 +61,20 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onToggleInlineEdit,
   activeTab,
   onChangeActiveTab,
+  activeSavedId,
+  savedCount,
+  isSaving,
+  onSaveDatasheet,
+  onOpenSavedModal,
+  user,
+  authReady,
+  isSigningIn,
+  onSignIn,
+  onSignOut,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const validation = validateDatasheetFit(currentDoc);
   const isKnownTemplate = Object.prototype.hasOwnProperty.call(templates, currentDoc.id);
-
-  const handleDensityChange = (density: PageDensity) => {
-    onUpdateDocument({
-      ...currentDoc,
-      density,
-    });
-  };
 
   const handleExportJson = () => {
     const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(currentDoc, null, 2));
@@ -157,8 +176,62 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           </div>
         </div>
 
-        {/* Right Actions: AI Assist, PDF Export, Print */}
+        {/* Right Actions: Save, Saved List, AI Assist, PDF Export, Print */}
         <div className="flex items-center gap-2">
+          {/* Save Datasheet button */}
+          <button
+            onClick={onSaveDatasheet}
+            disabled={isSaving}
+            className="flex items-center gap-1.5 bg-sky-600 hover:bg-sky-500 disabled:bg-sky-800 text-white text-xs font-semibold px-3 py-1.5 rounded transition-all shadow-sm active:scale-95"
+            title={activeSavedId ? 'Guardar cambios en datasheet existente' : 'Guardar datasheet actual'}
+          >
+            <Save className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">
+              {isSaving ? 'Guardando...' : activeSavedId ? 'Actualizar' : 'Guardar'}
+            </span>
+          </button>
+
+          {/* Saved Datasheets button */}
+          <button
+            onClick={onOpenSavedModal}
+            className="flex items-center gap-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-medium px-2.5 py-1.5 rounded border border-neutral-700 transition-colors"
+            title="Ver, editar o borrar datasheets guardados en la nube"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-sky-400" />
+            <span className="hidden md:inline">Guardados</span>
+            <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-neutral-900 text-sky-300 border border-neutral-700">
+              {savedCount}
+            </span>
+          </button>
+
+          {/* Cloud Auth button */}
+          {authReady &&
+            (user ? (
+              <button
+                onClick={onSignOut}
+                className="flex items-center gap-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs px-2.5 py-1.5 rounded border border-neutral-700 transition-colors"
+                title={`Conectado como ${user.email || user.displayName || 'Usuario'} · Click para cerrar sesión`}
+              >
+                <Cloud className="w-3.5 h-3.5 text-emerald-400" />
+                <span className="hidden xl:inline max-w-[110px] truncate text-[11px]">
+                  {user.displayName?.split(' ')[0] || user.email?.split('@')[0]}
+                </span>
+                <LogOut className="w-3 h-3 text-neutral-400" />
+              </button>
+            ) : (
+              <button
+                onClick={onSignIn}
+                disabled={isSigningIn}
+                className="flex items-center gap-1.5 bg-neutral-800 hover:bg-neutral-700 disabled:opacity-60 text-neutral-200 text-xs font-medium px-2.5 py-1.5 rounded border border-neutral-700 transition-colors"
+                title="Iniciar sesión con Google para guardar en la nube"
+              >
+                <LogIn className="w-3.5 h-3.5 text-amber-400" />
+                <span className="hidden xl:inline">
+                  {isSigningIn ? 'Conectando...' : 'Nube'}
+                </span>
+              </button>
+            ))}
+
           {/* AI Assistant button */}
           <button
             onClick={onOpenAiAssistant}
@@ -166,7 +239,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             title="Generar o ajustar especificaciones con IA (Gemini)"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Asistente IA</span>
+            <span className="hidden lg:inline">Asistente IA</span>
           </button>
 
           {/* Print Button */}
@@ -176,7 +249,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             title="Impresión directa estándar A4"
           >
             <Printer className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">Imprimir</span>
+            <span className="hidden lg:inline">Imprimir</span>
           </button>
 
           {/* Download PDF button */}
@@ -238,23 +311,10 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             <span>Editar en hoja: {inlineEdit ? 'ON' : 'OFF'}</span>
           </button>
 
-          {/* Density Picker */}
-          <div className="hidden sm:flex items-center gap-1 text-[11px]">
-            <span className="text-neutral-500">Densidad:</span>
-            {(['ultra-compact', 'compact', 'standard'] as PageDensity[]).map((dens) => (
-              <button
-                key={dens}
-                onClick={() => handleDensityChange(dens)}
-                className={`px-2 py-0.5 rounded text-[10px] capitalize transition-colors ${
-                  currentDoc.density === dens
-                    ? 'bg-neutral-800 text-blue-400 font-bold border border-neutral-700'
-                    : 'text-neutral-400 hover:text-neutral-200'
-                }`}
-              >
-                {dens === 'ultra-compact' ? 'Ultra' : dens === 'compact' ? 'Compacta' : 'Estándar'}
-              </button>
-            ))}
-          </div>
+          {/* Standardized row height indicator */}
+          <span className="hidden sm:inline text-[10px] text-neutral-500">
+            Formato estándar ISA-20 (fila fija)
+          </span>
         </div>
 
         {/* Right: Scale & JSON Export/Import */}

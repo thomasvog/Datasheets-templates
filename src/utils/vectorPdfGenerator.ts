@@ -1,5 +1,52 @@
 import jsPDF from 'jspdf';
 import { DatasheetDocument, SectionBlock } from '../types/datasheet';
+import { getSectionTheme } from './sectionColors';
+
+const LOGO_URL = '/assets/aistudio/logo_PETROCUYO_Alta_01711fe4.jpg';
+
+interface LoadedLogo {
+  dataUrl: string;
+  aspectRatio: number;
+}
+
+let cachedLogoPromise: Promise<LoadedLogo | null> | null = null;
+
+function loadPetrocuyoLogo(): Promise<LoadedLogo | null> {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+    return Promise.resolve(null);
+  }
+  if (!cachedLogoPromise) {
+    cachedLogoPromise = fetch(LOGO_URL)
+      .then((res) => {
+        if (!res.ok) throw new Error('Logo fetch failed');
+        return res.blob();
+      })
+      .then(
+        (blob) =>
+          new Promise<LoadedLogo>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+              const dataUrl = reader.result as string;
+              const img = new Image();
+              img.onload = () => {
+                resolve({
+                  dataUrl,
+                  aspectRatio: img.naturalWidth > 0 && img.naturalHeight > 0
+                    ? img.naturalWidth / img.naturalHeight
+                    : 3.19,
+                });
+              };
+              img.onerror = () => resolve({ dataUrl, aspectRatio: 3.19 });
+              img.src = dataUrl;
+            };
+            reader.onerror = () => reject(new Error('FileReader error'));
+            reader.readAsDataURL(blob);
+          })
+      )
+      .catch(() => null);
+  }
+  return cachedLogoPromise;
+}
 
 type RGB = readonly [number, number, number];
 type Seg = readonly [number, number, number, number];
@@ -43,11 +90,15 @@ interface CellOpts {
   color: RGB;
   bold?: boolean;
   align?: 'left' | 'center';
+  fixedSize?: boolean;
+  singleLine?: boolean;
 }
+
+const DATA_ROW_FONT_PT = 6.0;
 
 /**
  * Dibuja texto dentro de una celda (top, h), centrado verticalmente.
- * Si no entra: reduce la fuente (hasta 78%), luego parte en 2 líneas si hay alto, y como último recurso trunca.
+ * Cuando fixedSize es true, mantiene exactamente el tamaño indicado en todas las filas.
  */
 function drawCell(
   pdf: jsPDF,
@@ -63,22 +114,28 @@ function drawCell(
   pdf.setFont('helvetica', o.bold ? 'bold' : 'normal');
 
   let size = o.size;
-  const minSize = o.size * 0.78;
   pdf.setFontSize(size);
-  while (pdf.getTextWidth(text) > maxW && size > minSize) {
-    size = Math.max(minSize, size - 0.2);
-    pdf.setFontSize(size);
+  if (!o.fixedSize) {
+    const minSize = o.size * 0.78;
+    while (pdf.getTextWidth(text) > maxW && size > minSize) {
+      size = Math.max(minSize, size - 0.2);
+      pdf.setFontSize(size);
+    }
   }
 
   let lines = [text];
   if (pdf.getTextWidth(text) > maxW) {
-    const lineH = size * PT_MM * 1.18;
-    const wrapped = pdf.splitTextToSize(text, maxW) as string[];
-    if (wrapped.length >= 2 && lineH * 2 <= h - 0.4) {
-      lines = wrapped.slice(0, 2);
-      if (wrapped.length > 2) lines[1] = wrapped.slice(1).join(' ');
+    if (o.singleLine) {
+      lines = [truncateToWidth(pdf, text, maxW)];
+    } else {
+      const lineH = size * PT_MM * 1.18;
+      const wrapped = pdf.splitTextToSize(text, maxW) as string[];
+      if (wrapped.length >= 2 && lineH * 2 <= h - 0.4) {
+        lines = wrapped.slice(0, 2);
+        if (wrapped.length > 2) lines[1] = wrapped.slice(1).join(' ');
+      }
+      lines = lines.map((l) => truncateToWidth(pdf, l, maxW));
     }
-    lines = lines.map((l) => truncateToWidth(pdf, l, maxW));
   }
 
   const cap = size * PT_MM * CAP;
@@ -125,7 +182,8 @@ function drawVerticalBadgeText(
  * Los bordes se acumulan por grosor y se dibujan al final (fino -> medio -> grueso),
  * por eso los gruesos siempre quedan por encima de los finos.
  */
-export function exportVectorPdf(docData: DatasheetDocument, fileName?: string): void {
+export async function exportVectorPdf(docData: DatasheetDocument, fileName?: string): Promise<void> {
+  const logo = await loadPetrocuyoLogo();
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   pdf.setProperties({
     title: `${docData.header.tag} - ${docData.header.documentTitle}`,
@@ -142,14 +200,13 @@ export function exportVectorPdf(docData: DatasheetDocument, fileName?: string): 
   const sheetBottomY = marginY + sheetH;
 
   const headerH = 35.0;
-  const notesH = 22.0;
-  const approvalsH = 22.5;
-  const columnsH = sheetH - headerH - notesH - approvalsH;
+  const notesH = 23.0;
+  const columnsH = sheetH - headerH - notesH;
 
   const topY = marginY;
   const columnsY = topY + headerH;
   const notesY = columnsY + columnsH;
-  const approvalsY = notesY + notesH;
+  const notesBottomY = sheetBottomY;
 
   // ---- Cola de líneas (se dibujan al final, por grosor) ----
   const queue: Record<Weight, Seg[]> = { thin: [], mid: [], thick: [] };
@@ -180,14 +237,31 @@ export function exportVectorPdf(docData: DatasheetDocument, fileName?: string): 
   V('mid', xTitle, topY, r2Y);
   V('mid', xTag, topY, r2Y);
 
-  // Empresa
-  fillRect(left, topY, wComp, hRow1H, GRAY_FILL);
-  drawCell(pdf, docData.header.companyName, left + wComp / 2, topY + 1.5, 8, wComp - 4, {
-    size: 8.5, bold: true, color: BLACK, align: 'center',
-  });
-  drawCell(pdf, 'Instrumentation & Control Engineering', left + wComp / 2, topY + 9.5, 4.5, wComp - 4, {
-    size: 5.5, color: GRAY_TEXT, align: 'center',
-  });
+  // Empresa / Logo superior izquierdo
+  fillRect(left, topY, wComp, hRow1H, [255, 255, 255]);
+  if (logo) {
+    const maxW = wComp - 8;
+    const maxH = 10.2;
+    let drawW = maxW;
+    let drawH = drawW / logo.aspectRatio;
+    if (drawH > maxH) {
+      drawH = maxH;
+      drawW = drawH * logo.aspectRatio;
+    }
+    const imgX = left + (wComp - drawW) / 2;
+    const imgY = topY + 1.2 + (maxH - drawH) / 2;
+    pdf.addImage(logo.dataUrl, 'JPEG', imgX, imgY, drawW, drawH);
+    drawCell(pdf, 'Instrumentation & Control Engineering', left + wComp / 2, topY + 11.4, 4.0, wComp - 4, {
+      size: 5.2, color: GRAY_TEXT, align: 'center',
+    });
+  } else {
+    drawCell(pdf, docData.header.companyName, left + wComp / 2, topY + 1.5, 8, wComp - 4, {
+      size: 8.5, bold: true, color: BLACK, align: 'center',
+    });
+    drawCell(pdf, 'Instrumentation & Control Engineering', left + wComp / 2, topY + 9.5, 4.5, wComp - 4, {
+      size: 5.5, color: GRAY_TEXT, align: 'center',
+    });
+  }
 
   // Título
   drawCell(pdf, docData.header.standard || 'ISA-TR20.00.01 / ISA-20', xTitle + wTitle / 2, topY + 1, 4.2, wTitle - 4, {
@@ -269,12 +343,13 @@ export function exportVectorPdf(docData: DatasheetDocument, fileName?: string): 
       return n;
     }, 0);
 
+  const STANDARD_ROW_H = 5.6; // Alto de fila estándar fijo en mm para todos los datasheets
   const leftCount = countRows(docData.leftSections);
   const rightCount = countRows(docData.rightSections);
-  const totalGridRows = Math.max(leftCount, rightCount, 28);
-  const rowH = columnsH / totalGridRows;
+  const maxColRows = Math.max(leftCount, rightCount, 1);
+  const rowH = Math.min(STANDARD_ROW_H, columnsH / maxColRows);
 
-  const renderColumn = (sections: SectionBlock[], colX: number, spare: number) => {
+  const renderColumn = (sections: SectionBlock[], colX: number) => {
     if (sections.length === 0) return;
 
     const badgeW = 5.2;
@@ -283,9 +358,9 @@ export function exportVectorPdf(docData: DatasheetDocument, fileName?: string): 
     const xEnd = colX + colW;
 
     // Mismas columnas para TODAS las secciones (incluida Conditions)
-    const wNum = 6.0;
-    const wLabel = 43.0;
-    const wUnit = 7.5;
+    const wNum = 5.5;
+    const wLabel = 34.5;
+    const wUnit = 7.3;
     const wVal = tableW - wNum - wLabel - wUnit;
     const xNum = tx;
     const xLabel = xNum + wNum;
@@ -301,16 +376,18 @@ export function exportVectorPdf(docData: DatasheetDocument, fileName?: string): 
       const isLast = sIdx === sections.length - 1;
       const hasScen = !!(sec.isScenarioTable && sec.scenarios && sec.scenarios.length > 0);
       const scenRows = hasScen ? sec.scenarios!.length + 1 : 0;
-      const rowsCount = scenRows + sec.rows.length + (isLast ? spare : 0);
-      const secEnd = isLast ? notesY : y + rowsCount * rowH;
+      const rowsCount = scenRows + sec.rows.length;
+      const secEnd = Math.min(notesY, y + rowsCount * rowH);
 
-      // Badge vertical
-      fillRect(colX, y, badgeW, secEnd - y, GRAY_FILL);
+      const theme = getSectionTheme(sec);
+
+      // Badge vertical con color pastel semántico
+      fillRect(colX, y, badgeW, secEnd - y, theme.rgb);
       drawVerticalBadgeText(pdf, sec.name, colX, y, badgeW, secEnd - y, 6.2);
       V('mid', xNum, y, secEnd);
 
       // Separador de sección (medio) y divisiones de columnas (finas), continuas
-      if (!isLast) H('mid', colX, xEnd, secEnd);
+      if (!isLast || secEnd < notesY - 0.1) H('mid', colX, xEnd, secEnd);
       V('thin', xLabel, y, secEnd);
       V('thin', xUnit, y, secEnd);
       V('thin', xVal, y, secEnd);
@@ -319,13 +396,15 @@ export function exportVectorPdf(docData: DatasheetDocument, fileName?: string): 
 
       // ---- Tabla de escenarios (alineada con el resto: # | etiqueta | unidad | MÍN NORM MÁX) ----
       if (hasScen) {
-        // Encabezado: la columna de unidad queda SIN encabezado
-        fillRect(tx, rowY, tableW, rowH, GRAY_FILL);
+        // Encabezado: usa el mismo color pastel claro de su sección
+        fillRect(tx, rowY, tableW, rowH, theme.rgb);
         const hdr = (t: string, cx: number, w: number) =>
-          drawCell(pdf, t, cx, rowY, rowH, w - 1, { size: 5.3, bold: true, color: BLACK, align: 'center' });
+          drawCell(pdf, t, cx, rowY, rowH, w - 1, {
+            size: DATA_ROW_FONT_PT, bold: true, color: BLACK, align: 'center', fixedSize: true, singleLine: true,
+          });
         hdr('#', xNum + wNum / 2, wNum);
-        drawCell(pdf, 'CONDICIÓN DE PROCESO', xLabel + 1.5, rowY, rowH, wLabel - 2.5, {
-          size: 5.3, bold: true, color: BLACK,
+        drawCell(pdf, 'CONDICIÓN DE PROCESO', xLabel + 1.0, rowY, rowH, wLabel - 2.0, {
+          size: DATA_ROW_FONT_PT, bold: true, color: BLACK, fixedSize: true, singleLine: true,
         });
         hdr('MÍN', xVal + wS / 2, wS);
         hdr('NORM', xS1 + wS / 2, wS);
@@ -339,18 +418,24 @@ export function exportVectorPdf(docData: DatasheetDocument, fileName?: string): 
           fillRect(xS1, rowY, wS, rowH, [248, 248, 248]);
           H('thin', tx, xEnd, rowY + rowH);
 
-          drawCell(pdf, sc.num, xNum + wNum / 2, rowY, rowH, wNum - 1, {
-            size: 5.6, color: GRAY_TEXT, align: 'center',
+          drawCell(pdf, sc.num, xNum + wNum / 2, rowY, rowH, wNum - 0.8, {
+            size: DATA_ROW_FONT_PT, color: GRAY_TEXT, align: 'center', fixedSize: true, singleLine: true,
           });
-          drawCell(pdf, sc.label, xLabel + 1.5, rowY, rowH, wLabel - 2.5, { size: 6.4, bold: true, color: BLACK });
-          drawCell(pdf, sc.unit, xUnit + wUnit / 2, rowY, rowH, wUnit - 1, {
-            size: 5.5, color: GRAY_TEXT, align: 'center',
+          drawCell(pdf, sc.label, xLabel + 1.0, rowY, rowH, wLabel - 2.0, {
+            size: DATA_ROW_FONT_PT, bold: true, color: BLACK, fixedSize: true, singleLine: true,
           });
-          drawCell(pdf, sc.min || '-', xVal + wS / 2, rowY, rowH, wS - 1.2, { size: 6.2, color: BLACK, align: 'center' });
-          drawCell(pdf, sc.norm || '-', xS1 + wS / 2, rowY, rowH, wS - 1.2, {
-            size: 6.2, bold: true, color: BLACK, align: 'center',
+          drawCell(pdf, sc.unit, xUnit + wUnit / 2, rowY, rowH, wUnit - 0.8, {
+            size: DATA_ROW_FONT_PT, color: GRAY_TEXT, align: 'center', fixedSize: true, singleLine: true,
           });
-          drawCell(pdf, sc.max || '-', xS2 + wS / 2, rowY, rowH, wS - 1.2, { size: 6.2, color: BLACK, align: 'center' });
+          drawCell(pdf, sc.min || '-', xVal + wS / 2, rowY, rowH, wS - 1.0, {
+            size: DATA_ROW_FONT_PT, color: BLACK, align: 'center', fixedSize: true, singleLine: true,
+          });
+          drawCell(pdf, sc.norm || '-', xS1 + wS / 2, rowY, rowH, wS - 1.0, {
+            size: DATA_ROW_FONT_PT, bold: true, color: BLACK, align: 'center', fixedSize: true, singleLine: true,
+          });
+          drawCell(pdf, sc.max || '-', xS2 + wS / 2, rowY, rowH, wS - 1.0, {
+            size: DATA_ROW_FONT_PT, color: BLACK, align: 'center', fixedSize: true, singleLine: true,
+          });
           rowY += rowH;
         });
       }
@@ -358,31 +443,27 @@ export function exportVectorPdf(docData: DatasheetDocument, fileName?: string): 
       // ---- Filas normales ----
       sec.rows.forEach((row) => {
         H('thin', tx, xEnd, rowY + rowH);
-        drawCell(pdf, row.num, xNum + wNum / 2, rowY, rowH, wNum - 1, {
-          size: 5.6, color: GRAY_TEXT, align: 'center',
+        drawCell(pdf, row.num, xNum + wNum / 2, rowY, rowH, wNum - 0.8, {
+          size: DATA_ROW_FONT_PT, color: GRAY_TEXT, align: 'center', fixedSize: true, singleLine: true,
         });
-        drawCell(pdf, row.label, xLabel + 1.5, rowY, rowH, wLabel - 2.5, { size: 6.4, bold: true, color: BLACK });
-        drawCell(pdf, row.unit || '', xUnit + wUnit / 2, rowY, rowH, wUnit - 1, {
-          size: 5.5, color: GRAY_TEXT, align: 'center',
+        drawCell(pdf, row.label, xLabel + 1.0, rowY, rowH, wLabel - 2.0, {
+          size: DATA_ROW_FONT_PT, bold: true, color: BLACK, fixedSize: true, singleLine: true,
         });
-        drawCell(pdf, row.value, xVal + 1.5, rowY, rowH, wVal - 2.5, { size: 6.7, bold: true, color: BLACK });
+        drawCell(pdf, row.unit || '', xUnit + wUnit / 2, rowY, rowH, wUnit - 0.8, {
+          size: DATA_ROW_FONT_PT, color: GRAY_TEXT, align: 'center', fixedSize: true, singleLine: true,
+        });
+        drawCell(pdf, row.value, xVal + 1.2, rowY, rowH, wVal - 2.0, {
+          size: DATA_ROW_FONT_PT, bold: true, color: BLACK, fixedSize: true, singleLine: true,
+        });
         rowY += rowH;
       });
-
-      // ---- Filas vacías para cerrar la grilla en la última sección ----
-      if (isLast) {
-        for (let i = 0; i < spare; i++) {
-          H('thin', tx, xEnd, rowY + rowH);
-          rowY += rowH;
-        }
-      }
 
       y = secEnd;
     });
   };
 
-  renderColumn(docData.leftSections, left, totalGridRows - leftCount);
-  renderColumn(docData.rightSections, xColRight, totalGridRows - rightCount);
+  renderColumn(docData.leftSections, left);
+  renderColumn(docData.rightSections, xColRight);
 
   // ================= 3. NOTAS (5 filas fijas) =================
   const badgeNotesW = 5.2;
@@ -393,9 +474,8 @@ export function exportVectorPdf(docData: DatasheetDocument, fileName?: string): 
 
   fillRect(left, notesY, badgeNotesW, notesH, GRAY_FILL);
   drawVerticalBadgeText(pdf, 'NOTAS', left, notesY, badgeNotesW, notesH, 6.5);
-  V('mid', xNoteNum, notesY, approvalsY);
-  V('thin', xNoteText, notesY, approvalsY);
-  H('thick', left, right, approvalsY);
+  V('mid', xNoteNum, notesY, notesBottomY);
+  V('thin', xNoteText, notesY, notesBottomY);
 
   for (let i = 0; i < 5; i++) {
     const rowTop = notesY + i * noteRowH;
@@ -408,34 +488,6 @@ export function exportVectorPdf(docData: DatasheetDocument, fileName?: string): 
       drawCell(pdf, note.text, xNoteText + 2, rowTop, noteRowH, right - xNoteText - 3.5, { size: 6.4, color: BLACK });
     }
   }
-
-  // ================= 4. APROBACIONES =================
-  const colApprW = sheetW / 4;
-  V('thin', left + colApprW, approvalsY, sheetBottomY);
-  V('thin', left + colApprW * 2, approvalsY, sheetBottomY);
-  V('thin', left + colApprW * 3, approvalsY, sheetBottomY);
-
-  const approvals: { role: string; name: string; signatureDate: string; company?: string }[] =
-    docData.approvals && docData.approvals.length > 0
-      ? docData.approvals
-      : [
-          { role: 'PREPARED BY', name: '', signatureDate: '' },
-          { role: 'CHECKED BY', name: '', signatureDate: '' },
-          { role: 'APPROVED BY', name: '', signatureDate: '' },
-          { role: 'CLIENT APPROVAL', name: '', signatureDate: '' },
-        ];
-
-  approvals.slice(0, 4).forEach((a, i) => {
-    const bx = left + i * colApprW;
-    drawCell(pdf, a.role, bx + 2, approvalsY + 1, 5, colApprW * 0.55 - 2.5, { size: 5.6, bold: true, color: BLACK });
-    drawCell(pdf, a.signatureDate, bx + colApprW * 0.58, approvalsY + 1, 5, colApprW * 0.42 - 2.5, {
-      size: 5.6, color: GRAY_TEXT,
-    });
-    drawCell(pdf, a.name, bx + 2, approvalsY + 7, 7, colApprW - 4, { size: 6.8, bold: true, color: BLACK });
-    if (a.company) {
-      drawCell(pdf, a.company, bx + 2, approvalsY + 14.5, 6, colApprW - 4, { size: 5.4, color: GRAY_TEXT });
-    }
-  });
 
   // ================= 5. BORDE EXTERIOR =================
   H('thick', left, right, marginY);

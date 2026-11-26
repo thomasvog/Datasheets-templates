@@ -1,0 +1,119 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable hardened primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'vogelthomas97@gmail.com';
+    }
+
+    function isValidDatasheetDocument(docMap) {
+      return docMap is map
+        && docMap.keys().hasAll(['id', 'category', 'header', 'leftSections', 'rightSections', 'notes', 'approvals', 'density'])
+        && docMap.keys().hasOnly(['id', 'category', 'header', 'leftSections', 'rightSections', 'notes', 'approvals', 'density', 'showWatermark', 'watermarkText'])
+        && docMap.id is string && docMap.id.size() >= 1 && docMap.id.size() <= 128
+        && docMap.category in ['valve', 'flowmeter', 'pressure', 'temperature']
+        && docMap.density in ['ultra-compact', 'compact', 'standard']
+        && docMap.header is map
+        && docMap.header.size() <= 25
+        && docMap.header.keys().hasAll(['tag', 'documentTitle', 'equipmentType', 'project'])
+        && docMap.leftSections is list
+        && docMap.leftSections.size() <= 30
+        && (docMap.leftSections.size() == 0 || docMap.leftSections[0] is map)
+        && docMap.rightSections is list
+        && docMap.rightSections.size() <= 30
+        && (docMap.rightSections.size() == 0 || docMap.rightSections[0] is map)
+        && docMap.notes is list
+        && docMap.notes.size() <= 60
+        && (docMap.notes.size() == 0 || docMap.notes[0] is map)
+        && docMap.approvals is list
+        && docMap.approvals.size() <= 20
+        && (docMap.approvals.size() == 0 || docMap.approvals[0] is map)
+        && (!('showWatermark' in docMap) || docMap.showWatermark is bool)
+        && (!('watermarkText' in docMap) || (docMap.watermarkText is string && docMap.watermarkText.size() <= 100));
+    }
+
+    function isValidDatasheetRecord(data, datasheetId) {
+      return data.keys().hasAll(['id', 'ownerId', 'tag', 'documentTitle', 'equipmentType', 'project', 'category', 'createdAt', 'updatedAt', 'document'])
+        && data.keys().hasOnly(['id', 'ownerId', 'tag', 'documentTitle', 'equipmentType', 'project', 'category', 'createdAt', 'updatedAt', 'document'])
+        && isValidId(data.id)
+        && data.id == datasheetId
+        && isValidId(data.ownerId)
+        && data.tag is string && data.tag.size() >= 1 && data.tag.size() <= 60
+        && data.documentTitle is string && data.documentTitle.size() >= 1 && data.documentTitle.size() <= 160
+        && data.equipmentType is string && data.equipmentType.size() <= 160
+        && data.project is string && data.project.size() <= 160
+        && data.category in ['valve', 'flowmeter', 'pressure', 'temperature']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isValidDatasheetDocument(data.document);
+    }
+
+    match /datasheets/{datasheetId} {
+      allow get: if isVerifiedUser()
+        && isValidId(datasheetId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow list: if isVerifiedUser()
+        && (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(datasheetId)
+        && isValidDatasheetRecord(incoming(), datasheetId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(datasheetId)
+        && isValidDatasheetRecord(incoming(), datasheetId)
+        && (existing().ownerId == request.auth.uid || isAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'tag',
+            'documentTitle',
+            'equipmentType',
+            'project',
+            'category',
+            'updatedAt',
+            'document'
+          ])
+          || isAdmin()
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(datasheetId)
+        && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+  }
+}

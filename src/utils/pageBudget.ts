@@ -1,26 +1,23 @@
 import { DatasheetDocument, ValidationResult } from '../types/datasheet';
 
-// Real rendered row pitch in mm per density (calibrated against the DOM, incl. dividers)
-const MM_PER_ROW = { 'ultra-compact': 3.9, compact: 4.6, standard: 5.6 } as const;
+// Standardized fixed row pitch in mm across all datasheets
+const STANDARD_MM_PER_ROW = 5.6;
 
 /**
  * Validates whether the datasheet strictly fits onto a single A4 page.
  * A4 Height = 297mm
- * Margins top/bottom = 7mm * 2 = 14mm
- * Usable height = 283mm
- * Header table height = ~38mm
- * Approvals block = ~18mm
- * Notes container = ~24mm
- * Usable column height = ~203mm
+ * Margins top/bottom = 6.5mm * 2 = 13mm
+ * Usable height = 284mm
+ * Header table height = 35mm
+ * Notes container = 23mm
+ * Usable column height = 226mm
  */
 export function validateDatasheetFit(doc: DatasheetDocument): ValidationResult {
   // Count equivalent rows in left column
   let leftRowUnits = 0;
   for (const sec of doc.leftSections) {
-    // Section border and padding overhead ~ 0.5 row unit
-    leftRowUnits += 0.5;
     if (sec.isScenarioTable && sec.scenarios && sec.scenarios.length > 0) {
-      leftRowUnits += 1.2; // Scenario header row (Min / Norm / Max)
+      leftRowUnits += 1; // Scenario header row (Min / Norm / Max)
       leftRowUnits += sec.scenarios.length;
     }
     leftRowUnits += sec.rows.length;
@@ -29,9 +26,8 @@ export function validateDatasheetFit(doc: DatasheetDocument): ValidationResult {
   // Count equivalent rows in right column
   let rightRowUnits = 0;
   for (const sec of doc.rightSections) {
-    rightRowUnits += 0.5;
     if (sec.isScenarioTable && sec.scenarios && sec.scenarios.length > 0) {
-      rightRowUnits += 1.2;
+      rightRowUnits += 1;
       rightRowUnits += sec.scenarios.length;
     }
     rightRowUnits += sec.rows.length;
@@ -39,11 +35,11 @@ export function validateDatasheetFit(doc: DatasheetDocument): ValidationResult {
 
   const maxColumnRows = Math.max(leftRowUnits, rightRowUnits);
 
-  // Notes block is fixed (5 rows = 78px ~ 20.6mm), footer 26px ~ 6.9mm, header ~ 32mm
-  const notesHeightMm = 20.6;
-  const mmPerRow = MM_PER_ROW[doc.density] ?? MM_PER_ROW.compact;
-  const headerHeightMm = 32;
-  const approvalsHeightMm = doc.approvals && doc.approvals.length > 0 ? 6.9 : 0;
+  // Notes block is fixed (23mm), header ~ 35mm (bottom approvals block removed)
+  const notesHeightMm = 23.0;
+  const mmPerRow = STANDARD_MM_PER_ROW;
+  const headerHeightMm = 35.0;
+  const approvalsHeightMm = 0;
   const columnsHeightMm = maxColumnRows * mmPerRow;
   const totalEstimatedHeightMm = 13 + headerHeightMm + columnsHeightMm + notesHeightMm + approvalsHeightMm;
   const maxPageHeightMm = 297; // A4 standard

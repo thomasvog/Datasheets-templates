@@ -38,9 +38,12 @@ export interface ScenarioItem {
   noteRef?: string;
 }
 
+export type SectionGroup = 'installation' | 'instrument' | 'accessories';
+
 export interface SectionBlock {
   id: string;
   name: string;
+  group?: SectionGroup;
   isScenarioTable?: boolean;
   scenarios?: ScenarioItem[];
   rows: DataRow[];
@@ -71,6 +74,21 @@ export interface DatasheetDocument {
   density: PageDensity;
   showWatermark?: boolean;
   watermarkText?: string;
+}
+
+export interface SavedDatasheetSummary {
+  id: string;
+  tag: string;
+  documentTitle: string;
+  equipmentType: string;
+  project: string;
+  category: InstrumentCategory;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SavedDatasheetRecord extends SavedDatasheetSummary {
+  document: DatasheetDocument;
 }
 
 export interface ValidationResult {
