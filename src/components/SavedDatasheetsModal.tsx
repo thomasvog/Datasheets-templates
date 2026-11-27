@@ -9,10 +9,8 @@ import {
   Loader2,
   Save,
   AlertCircle,
-  Cloud,
-  LogIn,
+  RotateCcw,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
 import { SavedDatasheetSummary } from '../types/datasheet';
 
 interface SavedDatasheetsModalProps {
@@ -24,9 +22,8 @@ interface SavedDatasheetsModalProps {
   onLoadSaved: (id: string) => Promise<void>;
   onDeleteSaved: (id: string, password: string) => Promise<{ ok: boolean; error?: string }>;
   onSaveCurrentAsNew: () => Promise<void>;
-  user: User | null;
-  isSigningIn: boolean;
-  onSignIn: () => void;
+  sessionError: string | null;
+  onRetrySession: () => void;
 }
 
 export const SavedDatasheetsModal: React.FC<SavedDatasheetsModalProps> = ({
@@ -38,9 +35,8 @@ export const SavedDatasheetsModal: React.FC<SavedDatasheetsModalProps> = ({
   onLoadSaved,
   onDeleteSaved,
   onSaveCurrentAsNew,
-  user,
-  isSigningIn,
-  onSignIn,
+  sessionError,
+  onRetrySession,
 }) => {
   const [search, setSearch] = useState('');
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
@@ -129,19 +125,11 @@ export const SavedDatasheetsModal: React.FC<SavedDatasheetsModalProps> = ({
               <FolderOpen className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-white flex items-center gap-2">
-                <span>Datasheets Guardados ({savedList.length})</span>
-                {user && (
-                  <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-950/70 text-emerald-300 border border-emerald-800/70">
-                    <Cloud className="w-3 h-3" />
-                    <span>Nube</span>
-                  </span>
-                )}
+              <h2 className="text-sm font-bold text-white">
+                Datasheets Guardados ({savedList.length})
               </h2>
               <p className="text-[11px] text-neutral-400">
-                {user
-                  ? `Sincronizado en Firestore (${user.email || user.displayName}). Carga para editar o elimina con contraseña.`
-                  : 'Inicia sesión con Google para guardar y consultar datasheets en la nube.'}
+                Carga para editar o elimina con contraseña de administrador.
               </p>
             </div>
           </div>
@@ -153,31 +141,26 @@ export const SavedDatasheetsModal: React.FC<SavedDatasheetsModalProps> = ({
           </button>
         </div>
 
-        {!user ? (
+        {sessionError ? (
           <div className="p-8 flex flex-col items-center justify-center text-center space-y-4 flex-1">
-            <div className="w-12 h-12 rounded-xl bg-blue-600/20 border border-blue-500/40 flex items-center justify-center text-blue-400">
-              <Cloud className="w-6 h-6" />
+            <div className="w-12 h-12 rounded-xl bg-amber-600/20 border border-amber-500/40 flex items-center justify-center text-amber-400">
+              <AlertCircle className="w-6 h-6" />
             </div>
-            <div className="space-y-1.5 max-w-sm">
+            <div className="space-y-1.5 max-w-md">
               <h3 className="text-sm font-bold text-white">
-                Base de Datos en la Nube (Firestore)
+                No se pudo conectar el almacenamiento
               </h3>
               <p className="text-xs text-neutral-400 leading-relaxed">
-                Conectate con tu cuenta de Google para guardar tus datasheets de forma permanente y acceder a ellos desde cualquier navegador.
+                {sessionError}
               </p>
             </div>
             <button
               type="button"
-              onClick={onSignIn}
-              disabled={isSigningIn}
-              className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-semibold px-4 py-2.5 rounded-lg shadow transition-colors"
+              onClick={onRetrySession}
+              className="flex items-center gap-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-4 py-2 rounded-lg shadow transition-colors"
             >
-              {isSigningIn ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <LogIn className="w-4 h-4" />
-              )}
-              <span>{isSigningIn ? 'Conectando...' : 'Iniciar sesión con Google'}</span>
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reintentar</span>
             </button>
           </div>
         ) : (

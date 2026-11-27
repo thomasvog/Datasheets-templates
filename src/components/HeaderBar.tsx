@@ -1,7 +1,6 @@
 import React, { useRef } from 'react';
 import {
   Download,
-  Printer,
   Sparkles,
   ZoomIn,
   ZoomOut,
@@ -11,11 +10,7 @@ import {
   Edit3,
   Save,
   FolderOpen,
-  LogIn,
-  LogOut,
-  Cloud,
 } from 'lucide-react';
-import type { User } from 'firebase/auth';
 import { DatasheetDocument } from '../types/datasheet';
 import { validateDatasheetFit } from '../utils/pageBudget';
 import { templates } from '../data/templates';
@@ -27,7 +22,6 @@ interface HeaderBarProps {
   onUpdateDocument: (doc: DatasheetDocument) => void;
   onOpenAiAssistant: () => void;
   onExportPdf: () => void;
-  onPrint: () => void;
   isGeneratingPdf: boolean;
   scale: number;
   onChangeScale: (newScale: number) => void;
@@ -40,11 +34,6 @@ interface HeaderBarProps {
   isSaving: boolean;
   onSaveDatasheet: () => void;
   onOpenSavedModal: () => void;
-  user: User | null;
-  authReady: boolean;
-  isSigningIn: boolean;
-  onSignIn: () => void;
-  onSignOut: () => void;
 }
 
 export const HeaderBar: React.FC<HeaderBarProps> = ({
@@ -53,7 +42,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onUpdateDocument,
   onOpenAiAssistant,
   onExportPdf,
-  onPrint,
   isGeneratingPdf,
   scale,
   onChangeScale,
@@ -66,11 +54,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   isSaving,
   onSaveDatasheet,
   onOpenSavedModal,
-  user,
-  authReady,
-  isSigningIn,
-  onSignIn,
-  onSignOut,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const validation = validateDatasheetFit(currentDoc);
@@ -140,19 +123,21 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             className="bg-neutral-800 border border-neutral-700 text-neutral-200 text-xs rounded px-2.5 py-1.5 focus:border-blue-500 focus:outline-none cursor-pointer font-medium"
           >
             {!isKnownTemplate && (
-              <option value={currentDoc.id}>Personalizado - {currentDoc.header.tag}</option>
+              <option value={currentDoc.id}>
+                Personalizado{currentDoc.header.tag ? ` - ${currentDoc.header.tag}` : ''}
+              </option>
             )}
             <optgroup label="Válvulas Industriales">
-              <option value="ball-valve">Válvula de Bola On-Off (ESD) - HS-1200</option>
-              <option value="control-valve">Válvula de Control Globo - FCV-2041</option>
+              <option value="ball-valve">Válvula de Bola On-Off (ESD)</option>
+              <option value="control-valve">Válvula de Control Globo</option>
             </optgroup>
             <optgroup label="Caudalímetros">
-              <option value="coriolis-flowmeter">Caudalímetro Másico Coriolis - FT-3012</option>
-              <option value="mag-flowmeter">Caudalímetro Electromagnético - FIT-1044</option>
+              <option value="coriolis-flowmeter">Caudalímetro Másico Coriolis</option>
+              <option value="mag-flowmeter">Caudalímetro Electromagnético</option>
             </optgroup>
             <optgroup label="Transmisores">
-              <option value="pressure-transmitter">Transmisor de Presión (dP/Gauge) - PT-2015</option>
-              <option value="temperature-transmitter">Transmisor de Temp. + Termopozo - TT-3018</option>
+              <option value="pressure-transmitter">Transmisor de Presión (dP/Gauge)</option>
+              <option value="temperature-transmitter">Transmisor de Temp. + Termopozo</option>
             </optgroup>
           </select>
 
@@ -195,7 +180,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           <button
             onClick={onOpenSavedModal}
             className="flex items-center gap-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-medium px-2.5 py-1.5 rounded border border-neutral-700 transition-colors"
-            title="Ver, editar o borrar datasheets guardados en la nube"
+            title="Ver, editar o borrar datasheets guardados"
           >
             <FolderOpen className="w-3.5 h-3.5 text-sky-400" />
             <span className="hidden md:inline">Guardados</span>
@@ -203,34 +188,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               {savedCount}
             </span>
           </button>
-
-          {/* Cloud Auth button */}
-          {authReady &&
-            (user ? (
-              <button
-                onClick={onSignOut}
-                className="flex items-center gap-1.5 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs px-2.5 py-1.5 rounded border border-neutral-700 transition-colors"
-                title={`Conectado como ${user.email || user.displayName || 'Usuario'} · Click para cerrar sesión`}
-              >
-                <Cloud className="w-3.5 h-3.5 text-emerald-400" />
-                <span className="hidden xl:inline max-w-[110px] truncate text-[11px]">
-                  {user.displayName?.split(' ')[0] || user.email?.split('@')[0]}
-                </span>
-                <LogOut className="w-3 h-3 text-neutral-400" />
-              </button>
-            ) : (
-              <button
-                onClick={onSignIn}
-                disabled={isSigningIn}
-                className="flex items-center gap-1.5 bg-neutral-800 hover:bg-neutral-700 disabled:opacity-60 text-neutral-200 text-xs font-medium px-2.5 py-1.5 rounded border border-neutral-700 transition-colors"
-                title="Iniciar sesión con Google para guardar en la nube"
-              >
-                <LogIn className="w-3.5 h-3.5 text-amber-400" />
-                <span className="hidden xl:inline">
-                  {isSigningIn ? 'Conectando...' : 'Nube'}
-                </span>
-              </button>
-            ))}
 
           {/* AI Assistant button */}
           <button
@@ -240,16 +197,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span className="hidden lg:inline">Asistente IA</span>
-          </button>
-
-          {/* Print Button */}
-          <button
-            onClick={onPrint}
-            className="flex items-center gap-1 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs px-2.5 py-1.5 rounded border border-neutral-700 transition-colors"
-            title="Impresión directa estándar A4"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">Imprimir</span>
           </button>
 
           {/* Download PDF button */}

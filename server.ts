@@ -1,7 +1,6 @@
 import express, { Request, Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
-import fs from 'fs';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
@@ -9,7 +8,15 @@ import { GoogleGenAI } from '@google/genai';
 import { templates } from './src/data/templates.js';
 import { validateDatasheetFit } from './src/utils/pageBudget.js';
 import { normalizeDatasheet } from './src/utils/normalizeDoc.js';
-import type { SavedDatasheetRecord, SavedDatasheetSummary } from './src/types/datasheet.js';
+import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+import { getOrCreateUser } from './src/db/users.ts';
+import {
+  createDatasheet,
+  deleteDatasheetById,
+  getDatasheetById,
+  listDatasheetsForUser,
+  updateDatasheet,
+} from './src/db/datasheets.ts';
 
 dotenv.config();
 
@@ -35,35 +42,11 @@ function getAiClient(): GoogleGenAI | null {
   return aiClient;
 }
 
-const SAVED_DATASHEETS_DIR = path.resolve(__dirname, 'data', 'datasheets');
 const SAFE_ID_REGEX = /^[a-zA-Z0-9_-]{1,80}$/;
+const ADMIN_EMAIL = 'vogelthomas97@gmail.com';
 const DELETE_SALT = 'isa20_ds_del_v1';
 const DEFAULT_DELETE_HASH_HEX =
   '4ecb7979f6192be4d3ba8e7f197ef6394d696b52d2247caacb364165a8440f4746d2e442bce95c7d00ffc3bddc9f572a9e4dffda64834821942e3e8b9d9efa24';
-
-function ensureSavedDir(): void {
-  fs.mkdirSync(SAVED_DATASHEETS_DIR, { recursive: true });
-}
-
-function resolveSavedFilePath(id: string): string | null {
-  if (!SAFE_ID_REGEX.test(id)) return null;
-  const resolved = path.resolve(SAVED_DATASHEETS_DIR, `${id}.json`);
-  if (!resolved.startsWith(SAVED_DATASHEETS_DIR + path.sep)) return null;
-  return resolved;
-}
-
-function toSummary(record: SavedDatasheetRecord): SavedDatasheetSummary {
-  return {
-    id: record.id,
-    tag: record.tag,
-    documentTitle: record.documentTitle,
-    equipmentType: record.equipmentType,
-    project: record.project,
-    category: record.category,
-    createdAt: record.createdAt,
-    updatedAt: record.updatedAt,
-  };
-}
 
 function verifyDeletePassword(candidate: unknown): boolean {
   if (typeof candidate !== 'string' || candidate.length === 0) return false;
@@ -78,8 +61,18 @@ function verifyDeletePassword(candidate: unknown): boolean {
   return actual.length === expected.length && crypto.timingSafeEqual(expected, actual);
 }
 
+async function resolveAuthenticatedUser(req: AuthRequest) {
+  const decoded = req.user;
+  if (!decoded?.uid) {
+    throw new Error('Usuario no autenticado.');
+  }
+  const email = decoded.email || `${decoded.uid}@firebase.local`;
+  const dbUser = await getOrCreateUser(decoded.uid, email);
+  const isAdmin = decoded.email_verified === true && decoded.email === ADMIN_EMAIL;
+  return { dbUser, isAdmin };
+}
+
 async function startServer() {
-  ensureSavedDir();
   const app = express();
   app.use(express.json({ limit: '10mb' }));
 
@@ -137,132 +130,82 @@ async function startServer() {
     }
   });
 
-  // GET /api/datasheets - list all saved datasheets
-  app.get('/api/datasheets', (_req: Request, res: Response) => {
+  // GET /api/datasheets - list saved datasheets for authenticated user (or all for admin)
+  app.get('/api/datasheets', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
-      ensureSavedDir();
-      const files = fs.readdirSync(SAVED_DATASHEETS_DIR).filter((f) => f.endsWith('.json'));
-      const datasheets: SavedDatasheetSummary[] = [];
-
-      for (const file of files) {
-        try {
-          const fullPath = path.resolve(SAVED_DATASHEETS_DIR, file);
-          if (!fullPath.startsWith(SAVED_DATASHEETS_DIR + path.sep)) continue;
-          const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf-8')) as SavedDatasheetRecord;
-          if (parsed && typeof parsed.id === 'string' && parsed.document) {
-            datasheets.push(toSummary(parsed));
-          }
-        } catch {
-          // Ignore malformed entry
-        }
-      }
-
-      datasheets.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+      const { dbUser, isAdmin } = await resolveAuthenticatedUser(req);
+      const datasheets = await listDatasheetsForUser(dbUser.id, isAdmin);
       return res.json({ success: true, datasheets });
     } catch (err: unknown) {
+      console.error('Error listing datasheets:', err);
       return res.status(500).json({
         success: false,
-        error: err instanceof Error ? err.message : 'Error al listar datasheets guardados',
+        error: err instanceof Error ? err.message : 'Error al listar datasheets guardados.',
       });
     }
   });
 
   // GET /api/datasheets/:id - load one saved datasheet
-  app.get('/api/datasheets/:id', (req: Request, res: Response) => {
-    const filePath = resolveSavedFilePath(req.params.id);
-    if (!filePath) {
+  app.get('/api/datasheets/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+    if (!SAFE_ID_REGEX.test(req.params.id)) {
       return res.status(400).json({ success: false, error: 'ID de datasheet inválido.' });
     }
-    if (!fs.existsSync(filePath)) {
-      return res.status(404).json({ success: false, error: 'Datasheet no encontrado.' });
-    }
     try {
-      const record = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as SavedDatasheetRecord;
+      const { dbUser, isAdmin } = await resolveAuthenticatedUser(req);
+      const record = await getDatasheetById(req.params.id, dbUser.id, isAdmin);
+      if (!record) {
+        return res.status(404).json({ success: false, error: 'Datasheet no encontrado.' });
+      }
       return res.json({ success: true, record });
     } catch (err: unknown) {
+      console.error('Error loading datasheet:', err);
       return res.status(500).json({
         success: false,
-        error: err instanceof Error ? err.message : 'Error al leer el datasheet guardado',
+        error: err instanceof Error ? err.message : 'Error al leer el datasheet guardado.',
       });
     }
   });
 
   // POST /api/datasheets - create a new saved datasheet
-  app.post('/api/datasheets', (req: Request, res: Response) => {
+  app.post('/api/datasheets', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
-      ensureSavedDir();
+      const { dbUser } = await resolveAuthenticatedUser(req);
       const rawDoc = req.body?.document ?? req.body;
-      const doc = normalizeDatasheet(rawDoc);
-      const id = `ds-${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}`;
-      const filePath = resolveSavedFilePath(id);
-      if (!filePath) {
-        return res.status(400).json({ success: false, error: 'No se pudo generar un ID válido.' });
-      }
-      const now = new Date().toISOString();
-      const record: SavedDatasheetRecord = {
-        id,
-        tag: doc.header.tag || 'SIN-TAG',
-        documentTitle: doc.header.documentTitle || 'DATA SHEET',
-        equipmentType: doc.header.equipmentType || '',
-        project: doc.header.project || '',
-        category: doc.category,
-        createdAt: now,
-        updatedAt: now,
-        document: { ...doc, id },
-      };
-      fs.writeFileSync(filePath, JSON.stringify(record, null, 2), 'utf-8');
+      const record = await createDatasheet(dbUser.id, rawDoc);
       return res.status(201).json({ success: true, record });
     } catch (err: unknown) {
+      console.error('Error creating datasheet:', err);
       return res.status(400).json({
         success: false,
-        error: err instanceof Error ? err.message : 'No se pudo guardar el datasheet',
+        error: err instanceof Error ? err.message : 'No se pudo guardar el datasheet.',
       });
     }
   });
 
   // PUT /api/datasheets/:id - update an existing saved datasheet
-  app.put('/api/datasheets/:id', (req: Request, res: Response) => {
-    const filePath = resolveSavedFilePath(req.params.id);
-    if (!filePath) {
+  app.put('/api/datasheets/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+    if (!SAFE_ID_REGEX.test(req.params.id)) {
       return res.status(400).json({ success: false, error: 'ID de datasheet inválido.' });
     }
     try {
-      ensureSavedDir();
+      const { dbUser, isAdmin } = await resolveAuthenticatedUser(req);
       const rawDoc = req.body?.document ?? req.body;
-      const doc = normalizeDatasheet(rawDoc);
-      let createdAt = new Date().toISOString();
-      if (fs.existsSync(filePath)) {
-        try {
-          const existing = JSON.parse(fs.readFileSync(filePath, 'utf-8')) as SavedDatasheetRecord;
-          if (existing?.createdAt) createdAt = existing.createdAt;
-        } catch {
-          // Use current timestamp fallback
-        }
+      const record = await updateDatasheet(req.params.id, dbUser.id, isAdmin, rawDoc);
+      if (!record) {
+        return res.status(404).json({ success: false, error: 'Datasheet no encontrado o sin permiso para actualizar.' });
       }
-      const now = new Date().toISOString();
-      const record: SavedDatasheetRecord = {
-        id: req.params.id,
-        tag: doc.header.tag || 'SIN-TAG',
-        documentTitle: doc.header.documentTitle || 'DATA SHEET',
-        equipmentType: doc.header.equipmentType || '',
-        project: doc.header.project || '',
-        category: doc.category,
-        createdAt,
-        updatedAt: now,
-        document: { ...doc, id: req.params.id },
-      };
-      fs.writeFileSync(filePath, JSON.stringify(record, null, 2), 'utf-8');
       return res.json({ success: true, record });
     } catch (err: unknown) {
+      console.error('Error updating datasheet:', err);
       return res.status(400).json({
         success: false,
-        error: err instanceof Error ? err.message : 'No se pudo actualizar el datasheet',
+        error: err instanceof Error ? err.message : 'No se pudo actualizar el datasheet.',
       });
     }
   });
 
-  // POST /api/datasheets/verify-delete-password - verify admin password server-side before Firestore delete
-  app.post('/api/datasheets/verify-delete-password', (req: Request, res: Response) => {
+  // DELETE /api/datasheets/:id - delete saved datasheet (password + auth required)
+  app.delete('/api/datasheets/:id', requireAuth, async (req: AuthRequest, res: Response) => {
     const password = req.body?.password ?? req.headers['x-delete-password'];
     if (!verifyDeletePassword(password)) {
       return res.status(401).json({
@@ -270,32 +213,21 @@ async function startServer() {
         error: 'Contraseña incorrecta. No se puede eliminar el datasheet.',
       });
     }
-    return res.json({ success: true });
-  });
-
-  // DELETE /api/datasheets/:id - delete saved datasheet (password required)
-  app.delete('/api/datasheets/:id', (req: Request, res: Response) => {
-    const password = req.body?.password ?? req.headers['x-delete-password'];
-    if (!verifyDeletePassword(password)) {
-      return res.status(401).json({
-        success: false,
-        error: 'Contraseña incorrecta. No se puede eliminar el datasheet.',
-      });
-    }
-    const filePath = resolveSavedFilePath(req.params.id);
-    if (!filePath) {
+    if (!SAFE_ID_REGEX.test(req.params.id)) {
       return res.status(400).json({ success: false, error: 'ID de datasheet inválido.' });
     }
-    if (!fs.existsSync(filePath)) {
-      return res.status(404).json({ success: false, error: 'Datasheet no encontrado.' });
-    }
     try {
-      fs.unlinkSync(filePath);
+      const { dbUser, isAdmin } = await resolveAuthenticatedUser(req);
+      const deleted = await deleteDatasheetById(req.params.id, dbUser.id, isAdmin);
+      if (!deleted) {
+        return res.status(404).json({ success: false, error: 'Datasheet no encontrado.' });
+      }
       return res.json({ success: true });
     } catch (err: unknown) {
+      console.error('Error deleting datasheet:', err);
       return res.status(500).json({
         success: false,
-        error: err instanceof Error ? err.message : 'Error al eliminar el datasheet',
+        error: err instanceof Error ? err.message : 'Error al eliminar el datasheet.',
       });
     }
   });

@@ -27,16 +27,8 @@ export class ErrorBoundary extends React.Component<
   }
 
   private getFriendlyMessage(raw: string): string {
-    try {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed.error === 'string') {
-        if (parsed.error.includes('Missing or insufficient permissions')) {
-          return 'Permisos insuficientes en la base de datos en la nube. Verificá tu sesión e intentá nuevamente.';
-        }
-        return parsed.error;
-      }
-    } catch {
-      // Non-JSON error message
+    if (raw.includes('Missing or insufficient permissions') || raw.includes('No autorizado')) {
+      return 'Permisos insuficientes. Verificá tu sesión e intentá nuevamente.';
     }
     return raw;
   }

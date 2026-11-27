@@ -55,7 +55,7 @@ function normalizeRow(raw: unknown, idx: number): DataRow | null {
   const row: DataRow = {
     num: numOrStr(raw.num, idx + 1),
     label: str(raw.label),
-    value: str(raw.value, '-'),
+    value: str(raw.value, ''),
   };
   const unit = str(raw.unit);
   if (unit) row.unit = unit;
@@ -70,9 +70,9 @@ function normalizeScenario(raw: unknown, idx: number): ScenarioItem | null {
     num: numOrStr(raw.num, idx + 1),
     label: str(raw.label),
     unit: str(raw.unit),
-    min: str(raw.min, '-'),
-    norm: str(raw.norm, '-'),
-    max: str(raw.max, '-'),
+    min: str(raw.min, ''),
+    norm: str(raw.norm, ''),
+    max: str(raw.max, ''),
     ...(str(raw.noteRef) ? { noteRef: str(raw.noteRef) } : {}),
   };
 }

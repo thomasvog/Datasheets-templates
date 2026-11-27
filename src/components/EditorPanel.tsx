@@ -71,7 +71,7 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
     const nextNum = getSectionNextRowNumber(doc, column, sectionIdx);
     updateSection(column, sectionIdx, (sec) => ({
       ...sec,
-      rows: [...sec.rows, { num: nextNum, label: 'Nuevo Parámetro', value: '-', unit: '' }],
+      rows: [...sec.rows, { num: nextNum, label: 'Nuevo Parámetro', value: '', unit: '' }],
     }));
   };
 
@@ -685,6 +685,7 @@ export const EditorPanel: React.FC<EditorPanelProps> = ({
                       <input
                         type="text"
                         value={r.value}
+                        placeholder="Valor"
                         onChange={(e) =>
                           handleRowChange(activeTab, sIdx, rIdx, 'value', e.target.value)
                         }

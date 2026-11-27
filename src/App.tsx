@@ -6,13 +6,12 @@ import { DatasheetPreview } from './components/DatasheetPreview';
 import { EditorPanel } from './components/EditorPanel';
 import { AiAssistantModal } from './components/AiAssistantModal';
 import { SavedDatasheetsModal } from './components/SavedDatasheetsModal';
-import { printDatasheet } from './utils/pdfGenerator';
 import { exportVectorPdf } from './utils/vectorPdfGenerator';
 import { CheckCircle2, AlertTriangle, Download } from 'lucide-react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { auth, googleProvider } from './firebase';
+import { onAuthStateChanged, signInAnonymously, type User } from 'firebase/auth';
+import { auth } from './firebase';
 import {
-  subscribeDatasheets,
+  listCloudDatasheets,
   createCloudDatasheet,
   updateCloudDatasheet,
   loadCloudDatasheet,
@@ -38,7 +37,8 @@ export default function App() {
   const [sheetOverflow, setSheetOverflow] = useState<boolean>(false);
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
-  const [isSigningIn, setIsSigningIn] = useState<boolean>(false);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const attemptedAnonRef = useRef<boolean>(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wasMobile = useRef<boolean | null>(null);
 
@@ -83,35 +83,67 @@ export default function App() {
     setSheetOverflow((prev) => (prev === overflowing ? prev : overflowing));
   }, []);
 
+  const formatCloudError = (err: unknown): string => {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    if (code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation') {
+      return 'Falta activar el proveedor "Anónimo" (Anonymous) en Firebase Authentication para guardar sin inicio de sesión.';
+    }
+    const raw = err instanceof Error ? err.message : String(err);
+    if (raw.includes('No autorizado') || raw.includes('Missing or insufficient permissions')) {
+      return 'No se pudo validar la sesión automática. Intentá recargar la página.';
+    }
+    return raw;
+  };
+
+  const ensureAnonymousSession = useCallback(async (): Promise<User | null> => {
+    if (auth.currentUser) {
+      setSessionError(null);
+      return auth.currentUser;
+    }
+    try {
+      const cred = await signInAnonymously(auth);
+      setSessionError(null);
+      return cred.user;
+    } catch (err) {
+      const msg = formatCloudError(err);
+      setSessionError(msg);
+      return null;
+    }
+  }, []);
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setAuthReady(true);
+      if (firebaseUser) {
+        setSessionError(null);
+      } else if (!attemptedAnonRef.current) {
+        attemptedAnonRef.current = true;
+        void ensureAnonymousSession();
+      }
     });
     return () => unsubscribe();
-  }, []);
+  }, [ensureAnonymousSession]);
 
-  const formatCloudError = (err: unknown): string => {
-    const raw = err instanceof Error ? err.message : String(err);
+  const refreshSavedList = useCallback(async (targetUser: User | null) => {
+    if (!targetUser) {
+      setSavedList([]);
+      setIsLoadingSaved(false);
+      return;
+    }
+    setIsLoadingSaved(true);
     try {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed.error === 'string') {
-        if (parsed.error.includes('Quota exceeded')) {
-          return 'Se alcanzó la cuota diaria gratuita de Firestore. La cuota se restablece mañana.';
-        }
-        if (parsed.error.includes('Missing or insufficient permissions')) {
-          return 'Permisos insuficientes en Firestore. Verificá tu sesión con Google.';
-        }
-        return parsed.error;
-      }
-    } catch {
-      // Plain error message
+      const items = await listCloudDatasheets(targetUser);
+      setSavedList(items);
+    } catch (err) {
+      showToast('Error al cargar guardados: ' + formatCloudError(err));
+    } finally {
+      setIsLoadingSaved(false);
     }
-    if (raw.includes('Quota exceeded')) {
-      return 'Se alcanzó la cuota diaria gratuita de Firestore. La cuota se restablece mañana.';
-    }
-    return raw;
-  };
+  }, []);
 
   useEffect(() => {
     if (!authReady || !user) {
@@ -119,65 +151,19 @@ export default function App() {
       setIsLoadingSaved(false);
       return;
     }
-
-    setIsLoadingSaved(true);
-    const unsubscribe = subscribeDatasheets(
-      user,
-      (items) => {
-        setSavedList(items);
-        setIsLoadingSaved(false);
-      },
-      (err) => {
-        setIsLoadingSaved(false);
-        showToast('Error al sincronizar nube: ' + formatCloudError(err));
-      }
-    );
-    return () => unsubscribe();
-  }, [authReady, user]);
-
-  const handleSignIn = async (): Promise<User | null> => {
-    setIsSigningIn(true);
-    try {
-      const cred = await signInWithPopup(auth, googleProvider);
-      showToast(`Sesión iniciada: ${cred.user.email || cred.user.displayName}`);
-      return cred.user;
-    } catch (err: unknown) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: unknown }).code)
-          : '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        showToast('Inicio de sesión cancelado.');
-      } else {
-        showToast('No se pudo iniciar sesión: ' + formatCloudError(err));
-      }
-      return null;
-    } finally {
-      setIsSigningIn(false);
-    }
-  };
-
-  const handleSignOut = async () => {
-    try {
-      await signOut(auth);
-      setActiveSavedId(null);
-      setSavedList([]);
-      showToast('Sesión cerrada.');
-    } catch (err) {
-      showToast('Error al cerrar sesión: ' + formatCloudError(err));
-    }
-  };
+    void refreshSavedList(user);
+  }, [authReady, user, refreshSavedList]);
 
   const handleSaveDatasheet = async (forceNew = false) => {
     setIsSaving(true);
     try {
-      let activeUser = user;
+      const activeUser = user ?? (await ensureAnonymousSession());
       if (!activeUser) {
-        activeUser = await handleSignIn();
-        if (!activeUser) {
-          showToast('Iniciá sesión con Google para guardar tus datasheets en la nube.');
-          return;
-        }
+        showToast(
+          sessionError ||
+            'Falta habilitar el acceso anónimo en la consola de Firebase para guardar sin login.'
+        );
+        return;
       }
 
       const isUpdate = Boolean(activeSavedId && !forceNew);
@@ -187,10 +173,11 @@ export default function App() {
 
       setActiveSavedId(record.id);
       setCurrentDoc(record.document);
+      await refreshSavedList(activeUser);
       showToast(
         isUpdate
-          ? `Datasheet actualizado en la nube: ${record.tag}`
-          : `Datasheet guardado en la nube: ${record.tag}`
+          ? `Datasheet actualizado: ${record.tag}`
+          : `Datasheet guardado: ${record.tag}`
       );
     } catch (err: unknown) {
       console.error(err);
@@ -201,7 +188,9 @@ export default function App() {
   };
 
   const handleLoadSaved = async (id: string) => {
-    const record = await loadCloudDatasheet(id);
+    const activeUser = user ?? (await ensureAnonymousSession());
+    if (!activeUser) throw new Error('No se pudo conectar la sesión automática.');
+    const record = await loadCloudDatasheet(activeUser, id);
     setActiveSavedId(record.id);
     setCurrentDoc(record.document);
     showToast(`Datasheet cargado para editar: ${record.tag}`);
@@ -211,15 +200,20 @@ export default function App() {
     id: string,
     password: string
   ): Promise<{ ok: boolean; error?: string }> => {
+    const activeUser = user ?? (await ensureAnonymousSession());
+    if (!activeUser) {
+      return { ok: false, error: 'No se pudo conectar la sesión automática.' };
+    }
     try {
-      const result = await deleteCloudDatasheet(id, password);
+      const result = await deleteCloudDatasheet(activeUser, id, password);
       if (!result.ok) {
         return result;
       }
       if (activeSavedId === id) {
         setActiveSavedId(null);
       }
-      showToast('Datasheet eliminado de la nube correctamente.');
+      await refreshSavedList(activeUser);
+      showToast('Datasheet eliminado correctamente.');
       return { ok: true };
     } catch (err: unknown) {
       return {
@@ -234,14 +228,16 @@ export default function App() {
     if (t) {
       setActiveSavedId(null);
       setCurrentDoc(JSON.parse(JSON.stringify(t)));
-      showToast(`Plantilla cargada: ${t.header.tag} - ${t.header.equipmentType}`);
+      showToast(
+        `Plantilla cargada: ${t.header.tag ? `${t.header.tag} - ` : ''}${t.header.equipmentType}`
+      );
     }
   };
 
   const handleExportPdf = async () => {
     setIsGeneratingPdf(true);
     try {
-      const fileName = `${currentDoc.header.tag || 'Datasheet'}_ISA20.pdf`;
+      const fileName = `${currentDoc.header.tag || currentDoc.header.equipmentType || 'Datasheet'}_ISA20.pdf`;
       await exportVectorPdf(currentDoc, fileName);
       showToast(`PDF descargado (1 página A4, texto seleccionable): ${fileName}`);
     } catch (err: unknown) {
@@ -250,10 +246,6 @@ export default function App() {
     } finally {
       setIsGeneratingPdf(false);
     }
-  };
-
-  const handlePrint = () => {
-    printDatasheet();
   };
 
   return (
@@ -268,7 +260,6 @@ export default function App() {
         }}
         onOpenAiAssistant={() => setIsAiModalOpen(true)}
         onExportPdf={handleExportPdf}
-        onPrint={handlePrint}
         isGeneratingPdf={isGeneratingPdf}
         scale={scale}
         onChangeScale={setScale}
@@ -280,12 +271,10 @@ export default function App() {
         savedCount={savedList.length}
         isSaving={isSaving}
         onSaveDatasheet={() => handleSaveDatasheet(false)}
-        onOpenSavedModal={() => setIsSavedModalOpen(true)}
-        user={user}
-        authReady={authReady}
-        isSigningIn={isSigningIn}
-        onSignIn={handleSignIn}
-        onSignOut={handleSignOut}
+        onOpenSavedModal={() => {
+          if (user) void refreshSavedList(user);
+          setIsSavedModalOpen(true);
+        }}
       />
 
       {/* Main Workspace */}
@@ -312,7 +301,9 @@ export default function App() {
                 </span>
                 <span className="text-neutral-500">·</span>
                 <span className="text-[11px] font-mono text-neutral-400">
-                  {currentDoc.header.tag} - {currentDoc.header.equipmentType}
+                  {currentDoc.header.tag
+                    ? `${currentDoc.header.tag} - ${currentDoc.header.equipmentType}`
+                    : currentDoc.header.equipmentType}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -382,7 +373,7 @@ export default function App() {
         onApplyDatasheet={(newDoc) => {
           setActiveSavedId(null);
           setCurrentDoc(newDoc);
-          showToast(`Datasheet generado para: ${newDoc.header.tag}`);
+          showToast(`Datasheet generado para: ${newDoc.header.tag || newDoc.header.equipmentType}`);
         }}
       />
 
@@ -396,9 +387,12 @@ export default function App() {
         onLoadSaved={handleLoadSaved}
         onDeleteSaved={handleDeleteSaved}
         onSaveCurrentAsNew={() => handleSaveDatasheet(true)}
-        user={user}
-        isSigningIn={isSigningIn}
-        onSignIn={handleSignIn}
+        sessionError={sessionError}
+        onRetrySession={() => {
+          void ensureAnonymousSession().then((u) => {
+            if (u) void refreshSavedList(u);
+          });
+        }}
       />
     </div>
   );

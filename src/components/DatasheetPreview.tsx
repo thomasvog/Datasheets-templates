@@ -175,7 +175,7 @@ export const DatasheetPreview: React.FC<DatasheetPreviewProps> = ({
             <div className="w-[25%] p-1 flex flex-col justify-between">
               <div className="text-center pb-0.5 border-b border-neutral-300">
                 <div className="text-[5.5pt] uppercase text-neutral-600 font-bold">TAG NO.</div>
-                <div className="text-[9.5pt] font-black text-black">
+                <div className="text-[9.5pt] font-black text-black min-h-[15px]">
                   {doc.header.tag}
                 </div>
               </div>
@@ -196,19 +196,19 @@ export const DatasheetPreview: React.FC<DatasheetPreviewProps> = ({
           <div className="grid grid-cols-12 text-[6.5pt] border-b border-black divide-x divide-black bg-neutral-50/30">
             <div className="col-span-4 px-1.5 py-1">
               <span className="text-[5.5pt] uppercase text-neutral-600 font-bold block">PROYECTO:</span>
-              <span className="font-bold text-black text-[6.7pt]">{doc.header.project}</span>
+              <span className="font-bold text-black text-[6.7pt] block min-h-[11px]">{doc.header.project}</span>
             </div>
             <div className="col-span-4 px-1.5 py-1">
               <span className="text-[5.5pt] uppercase text-neutral-600 font-bold block">SERVICIO / FUNCIÓN:</span>
-              <span className="font-bold text-black text-[6.7pt]">{doc.header.equipmentFunction}</span>
+              <span className="font-bold text-black text-[6.7pt] block min-h-[11px]">{doc.header.equipmentFunction}</span>
             </div>
             <div className="col-span-2 px-1 py-1 text-center">
               <span className="text-[5.5pt] uppercase text-neutral-600 font-bold block">FECHA:</span>
-              <span className="font-bold text-black">{doc.header.date}</span>
+              <span className="font-bold text-black block min-h-[11px]">{doc.header.date}</span>
             </div>
             <div className="col-span-2 px-1 py-1 text-center">
               <span className="text-[5.5pt] uppercase text-neutral-600 font-bold block">ESTADO:</span>
-              <span className="font-bold text-[6pt] uppercase text-black">{doc.header.status}</span>
+              <span className="font-bold text-[6pt] uppercase text-black block min-h-[11px]">{doc.header.status}</span>
             </div>
           </div>
 
@@ -403,7 +403,7 @@ const RenderSection: React.FC<RenderSectionProps> = ({
                           type="text"
                           value={scen[f]}
                           onChange={(e) => onUpdateScenario(sIdx, f, e.target.value)}
-                          className={`w-full text-center bg-transparent text-[6pt] focus:bg-blue-50 focus:outline-none ${
+                          className={`w-full h-full text-center bg-transparent text-[6pt] focus:bg-blue-50 focus:outline-none ${
                             f === 'norm' ? 'font-bold' : ''
                           }`}
                         />
@@ -457,7 +457,7 @@ const RenderSection: React.FC<RenderSectionProps> = ({
                   type="text"
                   value={row.value}
                   onChange={(e) => onUpdateRow(rIdx, e.target.value)}
-                  className="w-full min-w-0 bg-transparent text-[6pt] font-bold focus:bg-blue-50 focus:outline-none px-0.5"
+                  className="w-full h-full min-w-0 bg-transparent text-[6pt] font-bold focus:bg-blue-50 focus:outline-none px-0.5"
                 />
               ) : (
                 <span title={row.value} className="truncate block w-full">

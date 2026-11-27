@@ -186,7 +186,9 @@ export async function exportVectorPdf(docData: DatasheetDocument, fileName?: str
   const logo = await loadPetrocuyoLogo();
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
   pdf.setProperties({
-    title: `${docData.header.tag} - ${docData.header.documentTitle}`,
+    title: docData.header.tag
+      ? `${docData.header.tag} - ${docData.header.documentTitle}`
+      : docData.header.documentTitle,
     subject: 'ISA-TR20.00.01 / ISA-20 Datasheet',
   });
 
@@ -282,7 +284,7 @@ export async function exportVectorPdf(docData: DatasheetDocument, fileName?: str
     size: 9.5, bold: true, color: BLACK, align: 'center',
   });
   H('thin', xTag, right, topY + 10.8);
-  drawCell(pdf, `REV: ${docData.header.revision || '0'}`, xTag + 2, topY + 10.8, 5.2, wTag / 2 - 3, {
+  drawCell(pdf, `REV: ${docData.header.revision || ''}`, xTag + 2, topY + 10.8, 5.2, wTag / 2 - 3, {
     size: 6.2, bold: true, color: BLACK,
   });
   drawCell(pdf, `HOJA: ${docData.header.sheet || '1 / 1'}`, xTag + wTag / 2 + 2, topY + 10.8, 5.2, wTag / 2 - 3, {
@@ -427,13 +429,13 @@ export async function exportVectorPdf(docData: DatasheetDocument, fileName?: str
           drawCell(pdf, sc.unit, xUnit + wUnit / 2, rowY, rowH, wUnit - 0.8, {
             size: DATA_ROW_FONT_PT, color: GRAY_TEXT, align: 'center', fixedSize: true, singleLine: true,
           });
-          drawCell(pdf, sc.min || '-', xVal + wS / 2, rowY, rowH, wS - 1.0, {
+          drawCell(pdf, sc.min, xVal + wS / 2, rowY, rowH, wS - 1.0, {
             size: DATA_ROW_FONT_PT, color: BLACK, align: 'center', fixedSize: true, singleLine: true,
           });
-          drawCell(pdf, sc.norm || '-', xS1 + wS / 2, rowY, rowH, wS - 1.0, {
+          drawCell(pdf, sc.norm, xS1 + wS / 2, rowY, rowH, wS - 1.0, {
             size: DATA_ROW_FONT_PT, bold: true, color: BLACK, align: 'center', fixedSize: true, singleLine: true,
           });
-          drawCell(pdf, sc.max || '-', xS2 + wS / 2, rowY, rowH, wS - 1.0, {
+          drawCell(pdf, sc.max, xS2 + wS / 2, rowY, rowH, wS - 1.0, {
             size: DATA_ROW_FONT_PT, color: BLACK, align: 'center', fixedSize: true, singleLine: true,
           });
           rowY += rowH;
@@ -509,6 +511,6 @@ export async function exportVectorPdf(docData: DatasheetDocument, fileName?: str
 
   const cleanName = fileName
     ? fileName.endsWith('.pdf') ? fileName : `${fileName}.pdf`
-    : `${docData.header.tag || 'datasheet'}_ISA20.pdf`;
+    : `${docData.header.tag || docData.header.equipmentType || 'datasheet'}_ISA20.pdf`;
   pdf.save(cleanName);
 }
