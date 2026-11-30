@@ -1,7 +1,6 @@
 import React, { useRef } from 'react';
 import {
   Download,
-  Sparkles,
   ZoomIn,
   ZoomOut,
   Upload,
@@ -20,7 +19,6 @@ interface HeaderBarProps {
   currentDoc: DatasheetDocument;
   onSelectTemplate: (templateId: string) => void;
   onUpdateDocument: (doc: DatasheetDocument) => void;
-  onOpenAiAssistant: () => void;
   onExportPdf: () => void;
   isGeneratingPdf: boolean;
   scale: number;
@@ -40,7 +38,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   currentDoc,
   onSelectTemplate,
   onUpdateDocument,
-  onOpenAiAssistant,
   onExportPdf,
   isGeneratingPdf,
   scale,
@@ -161,7 +158,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           </div>
         </div>
 
-        {/* Right Actions: Save, Saved List, AI Assist, PDF Export, Print */}
+        {/* Right Actions: Save, Saved List, PDF Export */}
         <div className="flex items-center gap-2">
           {/* Save Datasheet button */}
           <button
@@ -187,16 +184,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             <span className="font-mono text-[10px] px-1.5 py-0.2 rounded bg-neutral-900 text-sky-300 border border-neutral-700">
               {savedCount}
             </span>
-          </button>
-
-          {/* AI Assistant button */}
-          <button
-            onClick={onOpenAiAssistant}
-            className="flex items-center gap-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-semibold px-3 py-1.5 rounded transition-all shadow-sm active:scale-95"
-            title="Generar o ajustar especificaciones con IA (Gemini)"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">Asistente IA</span>
           </button>
 
           {/* Download PDF button */}

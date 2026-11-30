@@ -4,7 +4,6 @@ import { templates } from './data/templates';
 import { HeaderBar } from './components/HeaderBar';
 import { DatasheetPreview } from './components/DatasheetPreview';
 import { EditorPanel } from './components/EditorPanel';
-import { AiAssistantModal } from './components/AiAssistantModal';
 import { SavedDatasheetsModal } from './components/SavedDatasheetsModal';
 import { exportVectorPdf } from './utils/vectorPdfGenerator';
 import { CheckCircle2, AlertTriangle, Download } from 'lucide-react';
@@ -26,7 +25,6 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<'editor' | 'preview' | 'split'>('split');
   const [scale, setScale] = useState<number>(0.92);
   const [inlineEdit, setInlineEdit] = useState<boolean>(false);
-  const [isAiModalOpen, setIsAiModalOpen] = useState<boolean>(false);
   const [isSavedModalOpen, setIsSavedModalOpen] = useState<boolean>(false);
   const [savedList, setSavedList] = useState<SavedDatasheetSummary[]>([]);
   const [activeSavedId, setActiveSavedId] = useState<string | null>(null);
@@ -258,7 +256,6 @@ export default function App() {
           if (doc.id !== currentDoc.id) setActiveSavedId(null);
           setCurrentDoc(doc);
         }}
-        onOpenAiAssistant={() => setIsAiModalOpen(true)}
         onExportPdf={handleExportPdf}
         isGeneratingPdf={isGeneratingPdf}
         scale={scale}
@@ -364,18 +361,6 @@ export default function App() {
           <span>{toastMessage}</span>
         </div>
       )}
-
-      {/* AI Assistant Modal */}
-      <AiAssistantModal
-        isOpen={isAiModalOpen}
-        onClose={() => setIsAiModalOpen(false)}
-        currentDoc={currentDoc}
-        onApplyDatasheet={(newDoc) => {
-          setActiveSavedId(null);
-          setCurrentDoc(newDoc);
-          showToast(`Datasheet generado para: ${newDoc.header.tag || newDoc.header.equipmentType}`);
-        }}
-      />
 
       {/* Saved Datasheets Modal */}
       <SavedDatasheetsModal
